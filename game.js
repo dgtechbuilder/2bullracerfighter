@@ -123,9 +123,9 @@ const Sound = {
 
 // ---------------------------------------------------------------- world
 const FIELD = { x: 1750, y: 1150, w: 1300, h: 850 };   // main arena football field
-const FIELD2 = { x: 1850, y: 170, w: 1000, h: 620 };   // dusty school pitch
+const NORTH = { x: 1550, y: 150, w: 1550, h: 820 };     // northern hut cluster
 const MARKET = { x: 3300, y: 2250, w: 560, h: 500 };
-let obstacles = [], slowZones = [], sacks = [], watchSpots = [], trees = [], roads = [], grid = null;
+let obstacles = [], slowZones = [], fencedPlots = [], sacks = [], watchSpots = [], trees = [], roads = [], grid = null;
 const GRID = 200, GW = Math.ceil(WW / GRID), GH = Math.ceil(WH / GRID);
 
 function inRect(x, y, r, m = 0) { return x > r.x - m && x < r.x + r.w + m && y > r.y - m && y < r.y + r.h + m; }
@@ -191,7 +191,7 @@ function resolve(e, isBull) {
   return hit;
 }
 function slowAt(x, y, isBull) {
-  for (const z of slowZones) if (inRect(x, y, z)) return isBull ? 0.55 : 0.8;
+  for (const z of slowZones) if (inRect(x, y, z)) return isBull ? 0.7 : 0.8;
   return 1;
 }
 function freeSpot(x0, y0, w, h, r, avoid = [], tries = 60) {
@@ -205,7 +205,7 @@ function freeSpot(x0, y0, w, h, r, avoid = [], tries = 60) {
 }
 
 function genWorld() {
-  obstacles = []; slowZones = []; sacks = []; watchSpots = []; trees = []; grid = null;
+  obstacles = []; slowZones = []; fencedPlots = []; sacks = []; watchSpots = []; trees = []; grid = null;
   roads = [
     { w: 120, pts: [[0, 1575], [1750, 1575]] },
     { w: 120, pts: [[3050, 1575], [WW, 1575]] },
@@ -219,7 +219,7 @@ function genWorld() {
   ];
 
   // goal posts on both football fields (small solid obstacles)
-  for (const f of [FIELD, FIELD2]) {
+  for (const f of [FIELD]) {
     const gy = f.y + f.h / 2;
     for (const gx of [f.x, f.x + f.w]) { addCircle(gx, gy - 55, 5, 'post'); addCircle(gx, gy + 55, 5, 'post'); }
   }
@@ -255,7 +255,7 @@ function genWorld() {
   // ---- farms in the west: maize and sorghum plots, fences that only stop bulls
   for (let px = 70; px < 1420; px += 340) {
     for (let py = 90; py < WH - 200; py += 300) {
-      const plot = { x: px + 20, y: py + 20, w: 280, h: 240 };
+      const plot = { x: px + 50, y: py + 45, w: 230, h: 205 }; // ~110px lanes between plots so bulls never wedge
       if (plot.y < 1660 && plot.y + plot.h > 1490) continue; // main road
       if (inRect(600, plot.y + 120, plot, 45) || inRect(900, plot.y + 120, plot, 45)) { /* farm lanes cut plots */ }
       if (Math.abs(plot.x + plot.w / 2 - 600) < 175 && plot.y < 1575) continue;
@@ -266,14 +266,19 @@ function genWorld() {
         continue;
       }
       slowZones.push({ ...plot, crop: Math.random() < 0.65 ? 'maize' : 'sorghum' });
-      if (Math.random() < 0.6) {
-        const s = 8, g = 70, side = randi(0, 3);
+      if (Math.random() < 0.35) {
+        const s = 8, g = 120, side = randi(0, 3), side2 = side ^ 1; // gates on two opposite sides
         const segs = [
           [plot.x, plot.y, plot.w, s], [plot.x, plot.y + plot.h, plot.w + s, s],
           [plot.x, plot.y, s, plot.h], [plot.x + plot.w, plot.y, s, plot.h],
         ];
+        const normals = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+        fencedPlots.push({ x: plot.x, y: plot.y, w: plot.w + s, h: plot.h + s, gates: [side, side2].map(k => ({
+          x: k < 2 ? plot.x + plot.w / 2 : k === 2 ? plot.x : plot.x + plot.w + s,
+          y: k >= 2 ? plot.y + plot.h / 2 : k === 0 ? plot.y : plot.y + plot.h + s,
+          nx: normals[k][0], ny: normals[k][1] })) });
         segs.forEach((sg, i) => {
-          if (i === side) { // gate in the middle
+          if (i === side || i === side2) { // gate in the middle
             if (sg[2] > sg[3]) { const half = (sg[2] - g) / 2; addRect(sg[0], sg[1], half, s, 'fence', { bullOnly: true }); addRect(sg[0] + half + g, sg[1], half, s, 'fence', { bullOnly: true }); }
             else { const half = (sg[3] - g) / 2; addRect(sg[0], sg[1], s, half, 'fence', { bullOnly: true }); addRect(sg[0], sg[1] + half + g, s, half, 'fence', { bullOnly: true }); }
           } else addRect(sg[0], sg[1], sg[2], sg[3], 'fence', { bullOnly: true });
@@ -287,13 +292,17 @@ function genWorld() {
     const p = freeSpot(1500, 2180, 1650, 950, 110, [FIELD]);
     if (p) addCircle(p.x, p.y, rand(26, 40), 'hut');
   }
-  // school + church near the north pitch
+  for (let i = 0; i < 9; i++) {
+    const p = freeSpot(NORTH.x + 60, NORTH.y + 60, NORTH.w - 120, NORTH.h - 120, 110, [FIELD]);
+    if (p) addCircle(p.x, p.y, rand(26, 38), 'hut');
+  }
+  // school + church in the north village
   addRect(1500, 120, 260, 110, 'house', { roof: '#4f7f8c', ridge: true });
   addRect(2950, 600, 180, 120, 'house', { roof: '#c7b48a', ridge: true });
   addRect(1250, 2050, 160, 110, 'house', { roof: '#b8432f', ridge: true });
 
   // ---- trees (acacias) everywhere open
-  const keepClear = [FIELD, FIELD2, MARKET, { x: FIELD.x - 120, y: FIELD.y - 120, w: FIELD.w + 240, h: FIELD.h + 240 }];
+  const keepClear = [FIELD, MARKET, { x: FIELD.x - 120, y: FIELD.y - 120, w: FIELD.w + 240, h: FIELD.h + 240 }];
   for (let i = 0; i < 55; i++) {
     const p = freeSpot(40, 40, WW - 80, WH - 80, 70, keepClear.concat(slowZones));
     if (!p) continue;
@@ -348,7 +357,7 @@ function renderBackground() {
   }
   // football fields
   drawPitch(g, FIELD, ['#5f9a3c', '#6aa646'], 'rgba(255,255,255,0.85)');
-  drawPitch(g, FIELD2, ['#9a9a55', '#a6a05a'], 'rgba(255,255,240,0.45)');
+  g.fillStyle = 'rgba(201,162,111,0.75)'; g.beginPath(); g.ellipse(NORTH.x + NORTH.w / 2, NORTH.y + NORTH.h / 2, NORTH.w / 2, NORTH.h / 2, 0, 0, TAU); g.fill();
   // crops
   for (const z of slowZones) {
     g.fillStyle = '#7b5232'; g.fillRect(z.x, z.y, z.w, z.h);
@@ -461,7 +470,7 @@ function startMatch() {
   // crowd: watchers, farmers, townsfolk, villagers
   const spots = watchSpots.slice().sort(() => Math.random() - 0.5);
   for (let i = 0; i < Math.min(48, spots.length); i++) { const s = spots[i]; S.people.push(new Person(s.x, s.y, { type: 'watch', x: s.x, y: s.y })); }
-  const areas = [['farm', 80, 80, 1350, 3000, 14], ['town', 3250, 100, 1450, 3000, 14], ['village', 1500, 2150, 1650, 950, 10], ['pitch', FIELD2.x, FIELD2.y, FIELD2.w, FIELD2.h, 6]];
+  const areas = [['farm', 80, 80, 1350, 3000, 14], ['town', 3250, 100, 1450, 3000, 14], ['village', 1500, 2150, 1650, 950, 10], ['village', NORTH.x, NORTH.y, NORTH.w, NORTH.h, 8]];
   for (const [type, x, y, w, h, n] of areas) for (let i = 0; i < n; i++) {
     const p = freeSpot(x, y, w, h, 12); if (p) S.people.push(new Person(p.x, p.y, { type, x: p.x, y: p.y, area: { x, y, w, h } }));
   }
@@ -564,15 +573,18 @@ function steer(e, dx, dy, isBull, probe) {
   const base = Math.atan2(dy, dx);
   if (!blocked(e.x + Math.cos(base) * probe, e.y + Math.sin(base) * probe, e.r, isBull)) return base;
   for (let k = 1; k <= 6; k++) {
-    for (const s of [1, -1]) {
+    // keep detouring round the same side as last time, so we slide along a fence instead of dithering
+    const first = e.steerSide || 1;
+    for (const s of [first, -first]) {
       const a = base + s * k * 0.42;
-      if (!blocked(e.x + Math.cos(a) * probe, e.y + Math.sin(a) * probe, e.r, isBull)) return a;
+      if (!blocked(e.x + Math.cos(a) * probe, e.y + Math.sin(a) * probe, e.r, isBull)) { e.steerSide = s; e.steerHold = 1.2; return a; }
     }
   }
   return base + Math.PI;
 }
 
 function moveEntity(e, desiredAngle, speed, accel, dt, isBull) {
+  if (e.steerHold > 0 && (e.steerHold -= dt) <= 0) e.steerSide = 0;
   const slow = slowAt(e.x, e.y, isBull);
   const tx = desiredAngle === null ? 0 : Math.cos(desiredAngle) * speed * slow;
   const ty = desiredAngle === null ? 0 : Math.sin(desiredAngle) * speed * slow;
@@ -627,24 +639,26 @@ function updateBull(b, dt) {
   b.mooT -= dt; if (b.mooT < 0) { b.mooT = rand(6, 14); if (!b.human) Sound.moo(); }
 }
 
-// the arena barrier only has four gates; route bulls through the best one
-const OPEN_ARENA = true;
-const BARRIER = { x: FIELD.x - 40, y: FIELD.y - 40, w: FIELD.w + 88, h: FIELD.h + 88 };
-const GATES = [
-  { x: BARRIER.x + BARRIER.w / 2, y: BARRIER.y, nx: 0, ny: -1 }, { x: BARRIER.x + BARRIER.w / 2, y: BARRIER.y + BARRIER.h, nx: 0, ny: 1 },
-  { x: BARRIER.x, y: BARRIER.y + BARRIER.h / 2, nx: -1, ny: 0 }, { x: BARRIER.x + BARRIER.w, y: BARRIER.y + BARRIER.h / 2, nx: 1, ny: 0 },
-];
-function viaGate(b, tx, ty) {
-  if (OPEN_ARENA) return [tx, ty];
-  const inB = inRect(b.x, b.y, BARRIER), tIn = inRect(tx, ty, BARRIER);
-  if (inB === tIn) return [tx, ty];
+// fenced farm plots only have two gates; route bulls through the best one so they
+// don't wedge against a fence chasing someone on the other side
+function routeThrough(b, tx, ty, rect, gates) {
+  const inB = inRect(b.x, b.y, rect), tIn = inRect(tx, ty, rect);
+  if (inB === tIn) return null;
   let g = null, gd = Infinity;
-  for (const G of GATES) { const d = Math.hypot(G.x - b.x, G.y - b.y) + Math.hypot(tx - G.x, ty - G.y); if (d < gd) { gd = d; g = G; } }
+  for (const G of gates) { const d = Math.hypot(G.x - b.x, G.y - b.y) + Math.hypot(tx - G.x, ty - G.y); if (d < gd) { gd = d; g = G; } }
   const side = inB ? 1 : -1; // +1 heading out along the normal, -1 heading in
-  const along = (b.x - g.x) * g.nx + (b.y - g.y) * g.ny; // signed distance from the barrier line (outward positive)
+  const along = (b.x - g.x) * g.nx + (b.y - g.y) * g.ny; // signed distance from the fence line (outward positive)
   const lateral = Math.abs((b.x - g.x) * g.ny - (b.y - g.y) * g.nx);
-  if (lateral < 45 && Math.abs(along) < 70) return [g.x + g.nx * 90 * side, g.y + g.ny * 90 * side];
-  return [g.x - g.nx * 60 * side, g.y - g.ny * 60 * side];
+  if (lateral < 40 && Math.abs(along) < 60) return [g.x + g.nx * 80 * side, g.y + g.ny * 80 * side];
+  return [g.x - g.nx * 50 * side, g.y - g.ny * 50 * side];
+}
+function viaGate(b, tx, ty) {
+  for (const p of fencedPlots) {
+    if (!inRect(b.x, b.y, p, 30) && !inRect(tx, ty, p, 0)) continue;
+    const r = routeThrough(b, tx, ty, p, p.gates);
+    if (r) return r;
+  }
+  return [tx, ty];
 }
 
 function bullAI(b, dt) {

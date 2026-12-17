@@ -2,8 +2,8 @@
 
 A local 1–2 player browser game set in a small African village. Bulls fight on the
 village football field while the crowd watches from the stands. Every so often the
-bulls break loose and stampede through the village, chasing everyone across football
-pitches, maize farms and narrow town streets.
+bulls break loose and stampede through the village, chasing everyone out of the football field
+in the middle into the maize farms, the hut villages and the narrow town streets.
 
 **Play:** open `index.html` in a browser. No install, no build step.
 
@@ -38,7 +38,7 @@ Gamepads work too (stick to move, A to act, B/RT to sprint, Start to begin). P o
 ## Tips
 
 - Corn on the ground lures bulls: lay a trail and lead them to sleep.
-- Farm fences stop bulls but not people. Narrow alleys in town are too tight for a bull.
+- Some farm plots are fenced with two gates. Fences stop bulls but not people. Narrow alleys in town are too tight for a bull.
 - Tree canopies hide you on screen, not from the bulls.
 - Grab glowing corn sacks to refill (max 6).
 

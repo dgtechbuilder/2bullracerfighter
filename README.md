@@ -5,7 +5,9 @@ village football field while the crowd watches from the stands. Every so often t
 bulls break loose and stampede through the village, chasing everyone out of the football field
 in the middle into the maize farms, the hut villages and the narrow town streets.
 
-**Play:** open `index.html` in a browser. No install, no build step.
+**Play:** open `index.html` in a browser. No install, no build step. The game is drawn in
+isometric 3D with three.js (loaded from a CDN); if that can't load, it falls back to a flat
+top-down 2D view.
 
 ## Teams
 
@@ -45,4 +47,6 @@ Gamepads work too (stick to move, A to act, B/RT to sprint, Start to begin). P o
 ## Files
 
 - `index.html` – page shell
-- `game.js` – the whole game (canvas 2D, no dependencies). Tuning values live in the `T` object at the top.
+- `game.js` – game logic, HUD and the 2D fallback view. Tuning values live in the `T` object at the top.
+- `render3d.js` – isometric 3D renderer: buildings, huts, crops, villagers and bulls.
+- `touch.js` – on-screen joystick and buttons for phones.

@@ -51,6 +51,7 @@
 </style>
 </head>
 <body>
+<canvas id="gl" style="display:none"></canvas>
 <canvas id="game"></canvas>
 <div id="touch-ui" data-mode="title">
   <div id="tc-title">
@@ -72,7 +73,9 @@
     <button class="tc-btn" id="tc-quit" type="button">QUIT TO MENU</button>
   </div>
 </div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
 <script src="game.js"></script>
+<script src="render3d.js"></script>
 <script src="touch.js"></script>
 </body>
 </html>

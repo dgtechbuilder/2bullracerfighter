@@ -22,6 +22,8 @@ canvas.tabIndex = 0;
 window.addEventListener('pointerdown', () => { canvas.focus(); Sound.unlock(); });
 resize();
 
+// 3D isometric renderer (render3d.js); stays null if three.js could not load, then the 2D view is used
+let R3 = null;
 const WW = 4800, WH = 3200; // world size
 const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -93,6 +95,8 @@ function readInput(i) {
   }
   const m = Math.hypot(x, y);
   if (m > 1) { x /= m; y /= m; }
+  // in the isometric view, screen-up is diagonal in the world: rotate the stick 45 degrees
+  if (R3) { const wx = (x + y) * Math.SQRT1_2, wy = (y - x) * Math.SQRT1_2; x = wx; y = wy; }
   return { x, y, act, actPressed, sprint };
 }
 
@@ -333,9 +337,11 @@ function genWorld() {
 // ---------------------------------------------------------------- background pre-render
 let bg = null, mini = null;
 const MINI_W = 210, MINI_H = 140;
-function renderBackground() {
-  bg = document.createElement('canvas'); bg.width = WW; bg.height = WH;
+// scale < 1 makes a smaller ground texture (the 3D view uses one with no obstacles baked in)
+function renderBackground(scale = 1, withObstacles = true) {
+  bg = document.createElement('canvas'); bg.width = Math.round(WW * scale); bg.height = Math.round(WH * scale);
   const g = bg.getContext('2d');
+  g.scale(scale, scale);
   g.fillStyle = '#86a14a'; g.fillRect(0, 0, WW, WH);
   // grass + dry patches
   for (let i = 0; i < 2600; i++) {
@@ -373,11 +379,12 @@ function renderBackground() {
     }
   }
   // static obstacles
-  for (const o of obstacles) drawObstacle(g, o);
+  if (withObstacles) for (const o of obstacles) drawObstacle(g, o);
   // minimap
   mini = document.createElement('canvas'); mini.width = MINI_W; mini.height = MINI_H;
   const m = mini.getContext('2d');
   m.drawImage(bg, 0, 0, MINI_W, MINI_H);
+  if (!withObstacles) { m.save(); m.scale(MINI_W / WW, MINI_H / WH); for (const o of obstacles) drawObstacle(m, o); m.restore(); }
 }
 function roundRect(g, x, y, w, h, r) {
   g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
@@ -462,7 +469,8 @@ const S = {
 };
 
 function startMatch() {
-  genWorld(); renderBackground();
+  genWorld();
+  if (R3) renderBackground(0.75, false); else renderBackground();
   S.t = 0; S.phaseIdx = 0; S.phase = T.matchPhases[0][0]; S.phaseT = T.matchPhases[0][1];
   S.bulls = []; S.people = []; S.corns = []; S.piles = []; S.parts = []; S.floaters = []; S.feed = [];
   S.score = { bulls: 0, crowd: 0 }; S.stats = { peopleHit: 0, bullClashes: 0, bullsSlept: 0, cornThrown: 0 };
@@ -490,6 +498,7 @@ function startMatch() {
     pl.cam.x = pl.ent.x; pl.cam.y = pl.ent.y;
     S.players.push(pl);
   }
+  if (R3) R3.build(bg);
   S.mode = 'play';
   announce('BULL FIGHT!', 'The crowd gathers at the football field');
   Sound.whistle();
@@ -902,6 +911,8 @@ function endMatch() {
 // ---------------------------------------------------------------- render
 function render() {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (R3 && S.mode !== 'title') { ctx.clearRect(0, 0, VW, VH); R3.render(); drawHUD(); if (S.mode === 'over') drawOver(); drawPausedOverlay(); return; }
+  if (R3) R3.hide();
   ctx.fillStyle = '#1b140d'; ctx.fillRect(0, 0, VW, VH);
   if (S.mode === 'title') { drawTitle(); return; }
   const n = S.players.length;
@@ -916,6 +927,9 @@ function render() {
   }
   drawHUD();
   if (S.mode === 'over') drawOver();
+  drawPausedOverlay();
+}
+function drawPausedOverlay() {
   if (S.paused) { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, VW, VH); bigText('PAUSED', VW / 2, TOUCH.on ? VH * 0.32 : VH / 2, 48, '#fff'); if (!TOUCH.on) smallText('Press P or Esc to resume', VW / 2, VH / 2 + 40, 16, '#ddd'); }
 }
 

@@ -1,0 +1,48 @@
+# Bull Racer: Village Stampede
+
+A local 1–2 player browser game set in a small African village. Bulls fight on the
+village football field while the crowd watches from the stands. Every so often the
+bulls break loose and stampede through the village, chasing everyone across football
+pitches, maize farms and narrow town streets.
+
+**Play:** open `index.html` in a browser. No install, no build step.
+
+## Teams
+
+| Team | How you score |
+| --- | --- |
+| **Bulls** | Ram other bulls (+15), flatten villagers (+10), flatten a human villager (+30). Chaos wins. |
+| **Crowd** | Survive stampedes (+1/s), feed a bull corn (+10), put a bull to sleep with 3 corn (+60). |
+
+Each player picks a side on the title screen. Both on the same side is co-op; opposite
+sides is versus. Highest team score when the match ends wins.
+
+## Match flow
+
+Bull fight (≈20s) → Stampede (≈30s), three times, with a longer final stampede.
+
+- **Bull fight:** bulls return to the field and lock horns. The barrier round the field
+  stops bulls but people can duck under it.
+- **Stampede:** bulls chase the crowd anywhere on the map.
+
+## Controls
+
+| | Player 1 | Player 2 |
+| --- | --- | --- |
+| Move | WASD | Arrow keys |
+| Charge (bull) / throw corn (villager) | F | Enter |
+| Trot (bull) / sprint (villager) | Left Shift | Right Shift |
+
+Gamepads work too (stick to move, A to act, B/RT to sprint, Start to begin). P or Esc pauses.
+
+## Tips
+
+- Corn on the ground lures bulls: lay a trail and lead them to sleep.
+- Farm fences stop bulls but not people. Narrow alleys in town are too tight for a bull.
+- Tree canopies hide you on screen, not from the bulls.
+- Grab glowing corn sacks to refill (max 6).
+
+## Files
+
+- `index.html` – page shell
+- `game.js` – the whole game (canvas 2D, no dependencies). Tuning values live in the `T` object at the top.

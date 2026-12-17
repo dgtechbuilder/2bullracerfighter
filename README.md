@@ -21,8 +21,8 @@ sides is versus. Highest team score when the match ends wins.
 
 Bull fight (≈20s) → Stampede (≈30s), three times, with a longer final stampede.
 
-- **Bull fight:** bulls return to the field and lock horns. The barrier round the field
-  stops bulls but people can duck under it.
+- **Bull fight:** bulls return to the field and lock horns. The wall round the field is
+  broken into short rail sections with wide gaps, so everyone can cut straight across.
 - **Stampede:** bulls chase the crowd anywhere on the map.
 
 ## Controls

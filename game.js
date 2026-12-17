@@ -212,12 +212,12 @@ function genWorld() {
     for (const gx of [f.x, f.x + f.w]) { addCircle(gx, gy - 55, 5, 'post'); addCircle(gx, gy + 55, 5, 'post'); }
   }
   // the arena has a low wooden barrier that bulls can't cross but people can duck under; it has gates
-  const fx = FIELD.x - 40, fy = FIELD.y - 40, fw = FIELD.w + 80, fh = FIELD.h + 80, gate = 160;
+  // the arena wall is broken into short rail sections with wide gaps, so bulls and people
+  // can run straight across the field and out into the town and village
+  const fx = FIELD.x - 40, fy = FIELD.y - 40, fw = FIELD.w + 80, fh = FIELD.h + 80, seg = 90, gap = 170;
   const rail = (x, y, w, h) => addRect(x, y, w, h, 'rail', { bullOnly: true });
-  rail(fx, fy, fw / 2 - gate / 2, 8); rail(fx + fw / 2 + gate / 2, fy, fw / 2 - gate / 2, 8);
-  rail(fx, fy + fh, fw / 2 - gate / 2, 8); rail(fx + fw / 2 + gate / 2, fy + fh, fw / 2 - gate / 2, 8);
-  rail(fx, fy, 8, fh / 2 - gate / 2); rail(fx, fy + fh / 2 + gate / 2, 8, fh / 2 - gate / 2 + 8);
-  rail(fx + fw, fy, 8, fh / 2 - gate / 2); rail(fx + fw, fy + fh / 2 + gate / 2, 8, fh / 2 - gate / 2 + 8);
+  for (let t = gap / 2; t + seg <= fw - gap / 2; t += seg + gap) { rail(fx + t, fy, seg, 8); rail(fx + t, fy + fh, seg, 8); }
+  for (let t = gap / 2; t + seg <= fh - gap / 2; t += seg + gap) { rail(fx, fy + t, 8, seg); rail(fx + fw, fy + t, 8, seg); }
 
   // ---- town: narrow streets in the east
   const roofs = ['#a5512f', '#8d9aa5', '#4f7f8c', '#b8432f', '#c7b48a', '#6c7a3e', '#7b5b8c', '#b06a2c'];
@@ -250,7 +250,6 @@ function genWorld() {
       if (Math.abs(plot.x + plot.w / 2 - 900) < 175 && plot.y > 1575) continue;
       if (Math.random() < 0.14) { // farmhouse + store instead of a plot
         addRect(plot.x + 40, plot.y + 40, 130, 100, 'farmhouse', { roof: pick(['#b8432f', '#8d9aa5', '#a5512f']) });
-        addCircle(plot.x + 220, plot.y + 80, 26, 'hut');
         sacks.push({ x: plot.x + 110, y: plot.y + 175, t: 0 });
         continue;
       }
@@ -272,8 +271,8 @@ function genWorld() {
   }
 
   // ---- village huts to the south
-  for (let i = 0; i < 40; i++) {
-    const p = freeSpot(1500, 2180, 1650, 950, 45, [FIELD]);
+  for (let i = 0; i < 14; i++) {
+    const p = freeSpot(1500, 2180, 1650, 950, 110, [FIELD]);
     if (p) addCircle(p.x, p.y, rand(26, 40), 'hut');
   }
   // school + church near the north pitch
@@ -283,8 +282,8 @@ function genWorld() {
 
   // ---- trees (acacias) everywhere open
   const keepClear = [FIELD, FIELD2, MARKET, { x: FIELD.x - 120, y: FIELD.y - 120, w: FIELD.w + 240, h: FIELD.h + 240 }];
-  for (let i = 0; i < 170; i++) {
-    const p = freeSpot(40, 40, WW - 80, WH - 80, 30, keepClear.concat(slowZones));
+  for (let i = 0; i < 55; i++) {
+    const p = freeSpot(40, 40, WW - 80, WH - 80, 70, keepClear.concat(slowZones));
     if (!p) continue;
     if (p.x > 3200 && Math.random() < 0.7) continue; // fewer trees in town
     const o = addCircle(p.x, p.y, 9, 'tree');
@@ -617,12 +616,14 @@ function updateBull(b, dt) {
 }
 
 // the arena barrier only has four gates; route bulls through the best one
+const OPEN_ARENA = true;
 const BARRIER = { x: FIELD.x - 40, y: FIELD.y - 40, w: FIELD.w + 88, h: FIELD.h + 88 };
 const GATES = [
   { x: BARRIER.x + BARRIER.w / 2, y: BARRIER.y, nx: 0, ny: -1 }, { x: BARRIER.x + BARRIER.w / 2, y: BARRIER.y + BARRIER.h, nx: 0, ny: 1 },
   { x: BARRIER.x, y: BARRIER.y + BARRIER.h / 2, nx: -1, ny: 0 }, { x: BARRIER.x + BARRIER.w, y: BARRIER.y + BARRIER.h / 2, nx: 1, ny: 0 },
 ];
 function viaGate(b, tx, ty) {
+  if (OPEN_ARENA) return [tx, ty];
   const inB = inRect(b.x, b.y, BARRIER), tIn = inRect(tx, ty, BARRIER);
   if (inB === tIn) return [tx, ty];
   let g = null, gd = Infinity;

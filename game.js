@@ -11,10 +11,13 @@ const ctx = canvas.getContext('2d');
 let VW = 0, VH = 0, DPR = 1;
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
-  VW = window.innerWidth; VH = window.innerHeight;
+  VW = Math.max(1, Math.round(window.innerWidth)); VH = Math.max(1, Math.round(window.innerHeight));
+  canvas.style.width = VW + 'px'; canvas.style.height = VH + 'px';
   canvas.width = Math.floor(VW * DPR); canvas.height = Math.floor(VH * DPR);
 }
 window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => { resize(); setTimeout(resize, 200); setTimeout(resize, 600); });
+if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
 canvas.tabIndex = 0;
 window.addEventListener('pointerdown', () => { canvas.focus(); Sound.unlock(); });
 resize();
@@ -58,6 +61,8 @@ const BINDS = [
   { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', act: ['KeyF', 'KeyE'], sprint: ['ShiftLeft', 'KeyG'] },
   { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', act: ['Enter', 'Slash', 'Numpad0'], sprint: ['ShiftRight', 'Period', 'NumpadDecimal'] },
 ];
+// On-screen controls (filled in by touch.js). `on` is true on phones/tablets.
+const TOUCH = { on: !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches), x: 0, y: 0, act: false, actEdge: false, sprint: false };
 const padPrev = [{}, {}];
 function readPad(i) {
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -82,6 +87,10 @@ function readInput(i) {
   let sprint = b.sprint.some(k => keys[k]);
   const p = padState[i];
   if (p) { x += p.x; y += p.y; act = act || p.act; actPressed = actPressed || p.actPressed; sprint = sprint || p.sprint; }
+  if (i === 0 && TOUCH.on) {
+    x += TOUCH.x; y += TOUCH.y; act = act || TOUCH.act; sprint = sprint || TOUCH.sprint;
+    if (TOUCH.actEdge) { actPressed = true; TOUCH.actEdge = false; }
+  }
   const m = Math.hypot(x, y);
   if (m > 1) { x /= m; y /= m; }
   return { x, y, act, actPressed, sprint };
@@ -90,7 +99,10 @@ function readInput(i) {
 // ---------------------------------------------------------------- sound
 const Sound = {
   ac: null,
-  unlock() { if (!this.ac) { try { this.ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { /* no audio */ } } },
+  unlock() {
+    if (!this.ac) { try { this.ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { /* no audio */ } }
+    if (this.ac && this.ac.state === 'suspended') { try { this.ac.resume(); } catch (e) { /* ignore */ } }
+  },
   tone(freq, dur, type = 'sine', vol = 0.15, slide = 0) {
     const ac = this.ac; if (!ac) return;
     const o = ac.createOscillator(), g = ac.createGain();
@@ -890,7 +902,7 @@ function render() {
   }
   drawHUD();
   if (S.mode === 'over') drawOver();
-  if (S.paused) { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, VW, VH); bigText('PAUSED', VW / 2, VH / 2, 48, '#fff'); smallText('Press P or Esc to resume', VW / 2, VH / 2 + 40, 16, '#ddd'); }
+  if (S.paused) { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, VW, VH); bigText('PAUSED', VW / 2, TOUCH.on ? VH * 0.32 : VH / 2, 48, '#fff'); if (!TOUCH.on) smallText('Press P or Esc to resume', VW / 2, VH / 2 + 40, 16, '#ddd'); }
 }
 
 function drawView(pl, vx, vy, vw, vh, cam) {
@@ -943,7 +955,8 @@ function drawView(pl, vx, vy, vw, vh, cam) {
       ctx.save(); ctx.translate(clamp(px, vx + 20, vx + vw - 20), clamp(py, vy + 20, vy + vh - 20)); ctx.rotate(a);
       ctx.fillStyle = other.color; ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-8, -9); ctx.lineTo(-8, 9); ctx.fill(); ctx.restore();
     }
-    drawMinimap(pl, vx + vw - MINI_W - 12, vy + vh - MINI_H - 12);
+    if (TOUCH.on) { const k = 0.6; ctx.save(); ctx.translate(vx + vw - MINI_W * k - 8, vy + 62); ctx.scale(k, k); drawMinimap(pl, 0, 0); ctx.restore(); }
+    else drawMinimap(pl, vx + vw - MINI_W - 12, vy + vh - MINI_H - 12);
     drawPlayerHUD(pl, vx, vy, vw, vh);
     if (pl.role === 'bull' && pl.ent.sleep > 0) { ctx.fillStyle = 'rgba(20,20,60,0.45)'; ctx.fillRect(vx, vy, vw, vh); bigText('Zzz... ' + Math.ceil(pl.ent.sleep), vx + vw / 2, vy + vh / 2, 40, '#cfd8ff'); }
     if (pl.role === 'runner' && pl.ent.downed > 0) { ctx.fillStyle = 'rgba(120,20,10,0.3)'; ctx.fillRect(vx, vy, vw, vh); bigText('FLATTENED!', vx + vw / 2, vy + vh / 2, 40, '#ffd0c0'); }
@@ -1082,6 +1095,7 @@ function drawMinimap(pl, x, y) {
 }
 
 function drawPlayerHUD(pl, vx, vy, vw, vh) {
+  if (TOUCH.on) { drawPlayerHUDTouch(pl, vx + 8, vy + 62); return; }
   const x = vx + 14, y = vy + vh - 78;
   ctx.fillStyle = 'rgba(20,14,8,0.65)'; roundRect(ctx, x, y, 250, 64, 10); ctx.fill();
   smallText('P' + (pl.idx + 1) + ' · ' + (pl.role === 'bull' ? 'BULL' : 'VILLAGER'), x + 12, y + 16, 15, pl.color, 'left');
@@ -1103,23 +1117,64 @@ function drawPlayerHUD(pl, vx, vy, vw, vh) {
   smallText(ctl, x + 4, y - 10, 11, 'rgba(255,255,255,0.7)', 'left');
 }
 
+function drawPlayerHUDTouch(pl, x, y) {
+  const e = pl.ent, w = 200;
+  ctx.fillStyle = 'rgba(20,14,8,0.65)'; roundRect(ctx, x, y, w, 56, 10); ctx.fill();
+  smallText(pl.role === 'bull' ? 'BULL' : 'VILLAGER', x + 10, y + 13, 13, pl.color, 'left');
+  if (pl.role === 'bull') {
+    const ready = e.chargeCd <= 0;
+    smallText(ready ? 'CHARGE READY' : 'Charge…', x + 10, y + 32, 12, ready ? '#ff6b4a' : '#bbb', 'left');
+    ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(x + 112, y + 27, 78, 9);
+    ctx.fillStyle = '#ff6b4a'; ctx.fillRect(x + 112, y + 27, 78 * (1 - e.chargeCd / (T.chargeCd + T.chargeTime)), 9);
+    smallText('Drowsy ' + '●'.repeat(e.drowsy) + '○'.repeat(T.drowsyToSleep - e.drowsy) + '  Hits ' + e.hits, x + 10, y + 46, 11, '#ddd', 'left');
+  } else {
+    smallText('Corn ' + e.corn + '/' + T.cornMax, x + 10, y + 32, 12, '#ffe14d', 'left');
+    ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(x + 112, y + 27, 78, 9);
+    ctx.fillStyle = e.stamina > 0.25 ? '#5fd35f' : '#e0a030'; ctx.fillRect(x + 112, y + 27, 78 * e.stamina, 9);
+    smallText(S.phase === 'stampede' ? 'Dodge! Feed them corn.' : 'Grab corn sacks', x + 10, y + 46, 11, '#ddd', 'left');
+  }
+}
+
 function drawHUD() {
   // top bar
-  const w = 420, x = VW / 2 - w / 2, y = 10;
-  ctx.fillStyle = 'rgba(20,14,8,0.75)'; roundRect(ctx, x, y, w, 58, 12); ctx.fill();
+  const tc = TOUCH.on;
+  const w = tc ? Math.min(420, VW - 68) : Math.min(420, VW - 16), x = tc ? 8 : VW / 2 - w / 2, y = tc ? 6 : 10, mx = x + w / 2;
+  ctx.fillStyle = 'rgba(20,14,8,0.75)'; roundRect(ctx, x, y, w, 52 + (tc ? 0 : 6), 12); ctx.fill();
   const total = T.matchPhases.reduce((a, p) => a + p[1], 0), left = Math.max(0, total - S.t);
-  smallText(S.phase === 'stampede' ? 'STAMPEDE' : 'BULL FIGHT', VW / 2, y + 17, 15, S.phase === 'stampede' ? '#ff6b4a' : '#ffe14d');
-  smallText(Math.ceil(S.phaseT) + 's · match ' + Math.floor(left / 60) + ':' + String(Math.floor(left % 60)).padStart(2, '0'), VW / 2, y + 40, 13, '#ddd');
-  smallText('BULLS ' + S.score.bulls, x + 16, y + 29, 20, '#ff5a3c', 'left');
-  smallText(S.score.crowd + ' CROWD', x + w - 16, y + 29, 20, '#ffe14d', 'right');
-  // feed
-  let fy = 84;
-  for (const f of S.feed) { ctx.globalAlpha = Math.min(1, f.t); outlinedText(f.msg, VW / 2, fy, 15, f.color); fy += 22; }
+  smallText(S.phase === 'stampede' ? 'STAMPEDE' : 'BULL FIGHT', mx, y + (tc ? 15 : 17), tc ? 13 : 15, S.phase === 'stampede' ? '#ff6b4a' : '#ffe14d');
+  const clock = Math.floor(left / 60) + ':' + String(Math.floor(left % 60)).padStart(2, '0');
+  smallText(tc ? Math.ceil(S.phaseT) + 's · ' + clock : Math.ceil(S.phaseT) + 's · match ' + clock, mx, y + (tc ? 36 : 40), tc ? 11 : 13, '#ddd');
+  const fs = tc ? 15 : 20;
+  smallText('BULLS ' + S.score.bulls, x + 14, y + (tc ? 26 : 29), fs, '#ff5a3c', 'left');
+  smallText(S.score.crowd + ' CROWD', x + w - 14, y + (tc ? 26 : 29), fs, '#ffe14d', 'right');
+  // feed (on phones it hides while the banner is up, so they never overlap)
+  let fy = tc ? 140 : 84;
+  if (!(tc && S.banner)) for (const f of S.feed.slice(0, tc ? 3 : 5)) { ctx.globalAlpha = Math.min(1, f.t); outlinedText(f.msg, VW / 2, fy, tc ? 13 : 15, f.color); fy += tc ? 19 : 22; }
   ctx.globalAlpha = 1;
   if (S.banner) {
     const b = S.banner, a = Math.min(1, b.t, (2.6 - b.t) * 4);
-    ctx.globalAlpha = a; bigText(b.title, VW / 2, VH * 0.32, Math.min(72, VW / 10), S.phase === 'stampede' ? '#ff6b4a' : '#ffe14d');
-    outlinedText(b.sub, VW / 2, VH * 0.32 + 50, 18, '#fff'); ctx.globalAlpha = 1;
+    const by = tc ? Math.max(VH * 0.32, 150) : VH * 0.32;
+    ctx.globalAlpha = a; bigText(b.title, VW / 2, by, Math.min(72, VW / (tc ? 9 : 10), tc ? VH / 6 : 72), S.phase === 'stampede' ? '#ff6b4a' : '#ffe14d');
+    outlinedText(b.sub, VW / 2, by + (tc ? 36 : 50), tc ? Math.min(16, VW / 26) : 18, '#fff'); ctx.globalAlpha = 1;
+  }
+}
+
+function drawTitleTouch() {
+  const land = VW > VH;
+  const tsz = Math.min(96, VW / 8, VH * 0.17);
+  bigText('BULL RACER', VW / 2, VH * 0.12, tsz, '#ffe14d');
+  outlinedText('Village Stampede', VW / 2, VH * 0.12 + tsz * 0.7, Math.min(30, tsz * 0.42), '#fff');
+  const role = S.roles[0] === 'runner' ? 'runner' : 'bull';
+  const cw = Math.min(340, VW - 32), ch = land ? 104 : 124, cx = VW / 2 - cw / 2, cy = VH * (land ? 0.34 : 0.3);
+  ctx.fillStyle = 'rgba(20,12,6,0.82)'; roundRect(ctx, cx, cy, cw, ch, 14); ctx.fill();
+  ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 3; roundRect(ctx, cx, cy, cw, ch, 14); ctx.stroke();
+  smallText('YOU PLAY AS', cx + cw / 2, cy + 20, 14, '#ffd23f');
+  smallText(role === 'bull' ? '🐂  BULL' : '🏃  VILLAGER', cx + cw / 2, cy + 52, 26, '#fff');
+  smallText(role === 'bull' ? 'Ram bulls, flatten the crowd' : 'Dodge bulls, throw sleepy corn', cx + cw / 2, cy + 82, 13, '#ddd');
+  if (!land) smallText(role === 'bull' ? 'Stick to steer · CHARGE to ram' : 'Stick to run · THROW to feed bulls', cx + cw / 2, cy + 104, 12, '#ffcf9a');
+  if (!land) {
+    smallText('Bulls score by ramming people and bulls.', VW / 2, cy + ch + 26, 12, 'rgba(255,255,255,0.8)');
+    smallText('The crowd scores by feeding bulls corn: 3 and they sleep.', VW / 2, cy + ch + 46, 12, 'rgba(255,255,255,0.8)');
   }
 }
 
@@ -1146,6 +1201,7 @@ function drawTitle() {
     for (const lx of [-16, 14]) { ctx.beginPath(); ctx.moveTo(lx, 6); ctx.lineTo(lx + l, 20); ctx.stroke(); ctx.beginPath(); ctx.moveTo(lx + 5, 6); ctx.lineTo(lx + 5 - l, 20); ctx.stroke(); }
     ctx.restore();
   }
+  if (TOUCH.on) { drawTitleTouch(); return; }
   bigText('BULL RACER', VW / 2, VH * 0.15, Math.min(96, VW / 8), '#ffe14d');
   outlinedText('Village Stampede', VW / 2, VH * 0.15 + Math.min(60, VW / 13), Math.min(30, VW / 26), '#fff');
 
@@ -1171,6 +1227,15 @@ function drawTitle() {
 function drawOver() {
   ctx.fillStyle = 'rgba(10,6,3,0.72)'; ctx.fillRect(0, 0, VW, VH);
   const bw = S.score.bulls > S.score.crowd, tie = S.score.bulls === S.score.crowd;
+  if (TOUCH.on) {
+    const y0 = VH * 0.2;
+    bigText(tie ? 'A DRAW!' : bw ? 'THE BULLS WIN!' : 'THE CROWD WINS!', VW / 2, y0, Math.min(72, VW / 9, VH / 6), tie ? '#fff' : bw ? '#ff5a3c' : '#ffe14d');
+    outlinedText(bw ? 'Total chaos in the village.' : tie ? 'Nobody is quite sure what happened.' : 'Every bull is snoring in the maize.', VW / 2, y0 + 38, Math.min(18, VW / 22), '#fff');
+    smallText('Bulls ' + S.score.bulls + '   ·   Crowd ' + S.score.crowd, VW / 2, y0 + 78, 22, '#fff');
+    smallText('People flattened ' + S.stats.peopleHit + '  ·  Bull clashes ' + S.stats.bullClashes, VW / 2, y0 + 110, 14, '#ddd');
+    smallText('Bulls put to sleep ' + S.stats.bullsSlept + '  ·  Corn thrown ' + S.stats.cornThrown, VW / 2, y0 + 132, 14, '#ddd');
+    return;
+  }
   bigText(tie ? 'A DRAW!' : bw ? 'THE BULLS WIN!' : 'THE CROWD WINS!', VW / 2, VH * 0.3, Math.min(72, VW / 10), tie ? '#fff' : bw ? '#ff5a3c' : '#ffe14d');
   outlinedText(bw ? 'Total chaos in the village.' : tie ? 'Nobody is quite sure what happened.' : 'Every bull is snoring in the maize.', VW / 2, VH * 0.3 + 54, 20, '#fff');
   smallText('Bulls ' + S.score.bulls + '   ·   Crowd ' + S.score.crowd, VW / 2, VH * 0.48, 26, '#fff');

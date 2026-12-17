@@ -15,6 +15,8 @@ function resize() {
   canvas.width = Math.floor(VW * DPR); canvas.height = Math.floor(VH * DPR);
 }
 window.addEventListener('resize', resize);
+canvas.tabIndex = 0;
+window.addEventListener('pointerdown', () => { canvas.focus(); Sound.unlock(); });
 resize();
 
 const WW = 4800, WH = 3200; // world size
@@ -1161,6 +1163,7 @@ function drawTitle() {
   const modeTxt = r.length < 2 ? 'Solo game' : r[0] === r[1] ? 'Co-op: both on team ' + (r[0] === 'bull' ? 'BULLS' : 'CROWD') : 'Versus: Bull vs Villager';
   outlinedText(modeTxt, VW / 2, cy - 24, 18, '#fff');
   if (Math.floor(t * 2) % 2) bigText('Press SPACE to start', VW / 2, cy + 190, 28, '#fff');
+  smallText('(Click the game once so it can hear your keyboard)', VW / 2, cy + 222, 12, 'rgba(255,255,255,0.6)');
   smallText('Bulls score for every person and bull they hit. The crowd scores by surviving stampedes and feeding bulls corn: 3 corn and a bull falls asleep.', VW / 2, VH - 22, 13, 'rgba(255,255,255,0.75)');
 }
 

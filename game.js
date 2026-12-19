@@ -42,6 +42,7 @@ const T = {
   staminaDrain: 0.45, staminaRegen: 0.25,
   downedNpc: 5, downedPlayer: 2.5, getUpImmune: 1.5,
   cornStart: 3, cornMax: 6, cornThrowDist: 280, cornFlight: 0.55, pileLife: 22,
+  hornReach: 34, hornArc: 1.25, lungeRange: 85, lungeArc: 1.2, lungeTime: 0.26, lungeSpeed: 420, lungeCd: 1.0,
   drowsyToSleep: 3, sleepNpc: 11, sleepPlayer: 7,
   score: { hitPerson: 10, hitPlayer: 30, hitBull: 15, cornEaten: 10, bullAsleep: 60, survivePerSec: 1 },
 };
@@ -462,7 +463,7 @@ class Bull {
   constructor(x, y, i) {
     this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.r = T.bullR; this.i = i;
     this.angle = rand(0, TAU); this.hide = HIDES[i % HIDES.length];
-    this.charge = 0; this.chargeCd = rand(0, 1.5); this.stun = 0; this.sleep = 0; this.drowsy = 0; this.drowsyDecay = 0;
+    this.charge = 0; this.lunge = 0; this.lungeCd = 0; this.lungeDir = 0; this.toss = 0; this.chargeCd = rand(0, 1.5); this.stun = 0; this.sleep = 0; this.drowsy = 0; this.drowsyDecay = 0;
     this.human = null; this.ai = { t: 0, target: null, wander: null, circle: Math.random() < 0.5 ? 1 : -1 };
     this.name = 'Bull ' + (i + 1); this.hits = 0; this.mooT = rand(3, 10); this.anim = 0; this.hitBy = new Map();
   }
@@ -492,7 +493,7 @@ function startMatch() {
   genWorld();
   if (R3) renderBackground(0.75, false); else renderBackground();
   S.t = 0; S.phaseIdx = 0; S.phase = T.matchPhases[0][0]; S.phaseT = T.matchPhases[0][1];
-  S.bulls = []; S.people = []; S.corns = []; S.piles = []; S.parts = []; S.floaters = []; S.feed = [];
+  S.bulls = []; S.people = []; S.corns = []; S.piles = []; S.parts = []; S.floaters = []; S.feed = []; S.fx = []; S.sparks = []; S.hitStop = 0;
   S.score = { bulls: 0, crowd: 0 }; S.stats = { peopleHit: 0, bullClashes: 0, bullsSlept: 0, cornThrown: 0 };
   for (let i = 0; i < 5; i++) S.bulls.push(new Bull(FIELD.x + 250 + (i % 3) * 400 + rand(-40, 40), FIELD.y + 250 + Math.floor(i / 3) * 350 + rand(-40, 40), i));
   // crowd: watchers, farmers, townsfolk, villagers
@@ -546,6 +547,8 @@ function update(dt) {
     else S.menu = { screen: 'main', sel: 1 };
   } else if (S.paused) updatePauseMenu();
   if (S.paused) return;
+  updateFx(dt);
+  if (S.hitStop > 0) { S.hitStop -= dt; return; } // a tiny freeze-frame sells a big hit
 
   S.t += dt; S.phaseT -= dt;
   if (S.phaseT <= 0) {
@@ -630,6 +633,7 @@ function moveEntity(e, desiredAngle, speed, accel, dt, isBull) {
 
 function updateBull(b, dt) {
   b.chargeCd = Math.max(0, b.chargeCd - dt);
+  b.lungeCd = Math.max(0, b.lungeCd - dt); b.toss = Math.max(0, b.toss - dt);
   b.stun = Math.max(0, b.stun - dt);
   for (const [k, v] of b.hitBy) { if (v - dt <= 0) b.hitBy.delete(k); else b.hitBy.set(k, v - dt); }
   if (b.drowsy > 0) { b.drowsyDecay += dt; if (b.drowsyDecay > 18) { b.drowsy--; b.drowsyDecay = 0; } }
@@ -642,7 +646,21 @@ function updateBull(b, dt) {
   if (b.stun > 0) { b.vx *= 0.9; b.vy *= 0.9; b.x += b.vx * dt; b.y += b.vy * dt; resolve(b, true); return; }
 
   let desired = null, speed = T.bullWalk, accel = 3.2;
-  if (b.charge > 0) {
+  // a bull lunges at anyone who strays right in front of its horns
+  if (b.charge <= 0 && b.lunge <= 0 && b.lungeCd <= 0) {
+    let best = null, bd = T.lungeRange;
+    for (const p of S.people) {
+      if (p.downed > 0 || p.immune > 0) continue;
+      const dx = p.x - b.x, dy = p.y - b.y, d = Math.hypot(dx, dy);
+      if (d < bd && Math.abs(angDiff(b.angle, Math.atan2(dy, dx))) < T.lungeArc) { bd = d; best = p; }
+    }
+    if (best) { b.lunge = T.lungeTime; b.lungeCd = T.lungeCd; b.lungeDir = Math.atan2(best.y - b.y, best.x - b.x); b.toss = 0.35; dust(b.x, b.y, 5); }
+  }
+  if (b.lunge > 0) {
+    b.lunge -= dt;
+    b.angle += angDiff(b.angle, b.lungeDir) * Math.min(1, dt * 18);
+    desired = b.lungeDir; speed = T.lungeSpeed; accel = 16;
+  } else if (b.charge > 0) {
     b.charge -= dt;
     let turn = 0;
     if (b.human) { const inp = b.human.input; if (inp && (inp.x || inp.y)) turn = clamp(angDiff(b.angle, Math.atan2(inp.y, inp.x)), -1, 1) * 1.6 * dt; }
@@ -664,7 +682,7 @@ function updateBull(b, dt) {
     }
   }
   const hitWall = moveEntity(b, desired, speed, accel, dt, true);
-  if (desired !== null && b.charge <= 0) b.angle += angDiff(b.angle, desired) * Math.min(1, dt * 6);
+  if (desired !== null && b.charge <= 0 && b.lunge <= 0) b.angle += angDiff(b.angle, desired) * Math.min(1, dt * 6);
   const sp = Math.hypot(b.vx, b.vy);
   b.anim += sp * dt * 0.08;
   if (b.charge > 0 && hitWall === 1 && sp < T.bullCharge * 0.6) { // rammed a wall
@@ -755,7 +773,9 @@ function updatePerson(p, dt) {
   p.throwCd = Math.max(0, p.throwCd - dt);
   p.cheer += dt * 6;
   if (p.downed > 0) {
-    p.downed -= dt; p.vx *= 0.85; p.vy *= 0.85; p.x += p.vx * dt; p.y += p.vy * dt; resolve(p, false);
+    if (p.z > 0 || p.vz > 0) { p.vz -= 1100 * dt; p.z = Math.max(0, (p.z || 0) + p.vz * dt); if (p.z === 0) { if (p.vz < -150) { p.vz *= -0.35; dust(p.x, p.y, 4); } else p.vz = 0; } }
+    const fr = p.z > 0 ? 0.99 : 0.85; // flying through the air keeps momentum
+    p.downed -= dt; p.vx *= fr; p.vy *= fr; p.x += p.vx * dt; p.y += p.vy * dt; resolve(p, false);
     if (p.downed <= 0) p.immune = T.getUpImmune;
     return;
   }
@@ -851,8 +871,9 @@ function bullCollisions() {
         if (def.sleep > 0) def.sleep = Math.max(0, def.sleep - 3); // rude awakening
         S.stats.bullClashes++; atk.hits++;
         addScore('bulls', T.score.hitBull, (a.x + b.x) / 2, (a.y + b.y) / 2 - 20);
-        dust((a.x + b.x) / 2, (a.y + b.y) / 2, 14, 'rgba(230,210,170,', 1.5);
-        S.shake = Math.max(S.shake, 0.35); Sound.clash();
+        dust((a.x + b.x) / 2, (a.y + b.y) / 2, 18, 'rgba(230,210,170,', 1.8);
+        hitFx('bull', (a.x + b.x) / 2, (a.y + b.y) / 2, true); def.toss = 0.4; atk.toss = 0.4;
+        S.shake = Math.max(S.shake, 0.5); Sound.clash();
         if (atk.human) feed(atk.name + ' rammed ' + def.name + '!', atk.human.color);
       }
     }
@@ -861,22 +882,86 @@ function bullCollisions() {
   for (const b of bs) {
     if (b.sleep > 0) continue;
     const sp = Math.hypot(b.vx, b.vy);
+    const attacking = b.charge > 0 || b.lunge > 0;
     for (const p of S.people) {
       if (p.downed > 0 || p.immune > 0) continue;
       const dx = p.x - b.x, dy = p.y - b.y, d = Math.hypot(dx, dy), m = b.r + p.r + 2;
-      if (d >= m) continue;
-      if (sp < 70 && b.charge <= 0) { const nx = dx / (d || 1), ny = dy / (d || 1); p.x = b.x + nx * m; p.y = b.y + ny * m; continue; }
-      const nx = dx / (d || 1), ny = dy / (d || 1), force = b.charge > 0 ? 420 : 240;
+      // the long horns reach further than the body, in a wide arc in front
+      const inHorns = d < m + T.hornReach && Math.abs(angDiff(b.angle, Math.atan2(dy, dx))) < T.hornArc && (attacking || sp > 70);
+      if (d >= m && !inHorns) continue;
+      if (!inHorns && sp < 70 && !attacking) { const nx = dx / (d || 1), ny = dy / (d || 1); p.x = b.x + nx * m; p.y = b.y + ny * m; continue; }
+      const nx = dx / (d || 1), ny = dy / (d || 1), force = b.charge > 0 ? 440 : attacking ? 360 : 250;
       p.vx = nx * force + b.vx * 0.4; p.vy = ny * force + b.vy * 0.4;
+      p.z = 0; p.vz = b.charge > 0 ? 330 : attacking ? 270 : 190; p.spin = rand(8, 14) * (Math.random() < 0.5 ? -1 : 1);
+      b.toss = 0.35;
+      hitFx('person', p.x, p.y, b.charge > 0 || p.human);
       p.downed = p.human ? T.downedPlayer : T.downedNpc;
       S.stats.peopleHit++; b.hits++;
       addScore('bulls', p.human ? T.score.hitPlayer : T.score.hitPerson, p.x, p.y - 16);
-      dust(p.x, p.y, 6);
-      Sound.thud(); S.shake = Math.max(S.shake, p.human ? 0.4 : 0.15);
+      dust(p.x, p.y, 10, 'rgba(200,170,120,', 1.4);
+      Sound.thud(); S.shake = Math.max(S.shake, p.human ? 0.45 : 0.22);
       if (p.human) feed('P' + (p.human.idx + 1) + ' got flattened by ' + b.name + '!', '#ff5a3c');
       else if (b.human && Math.random() < 0.3) feed(b.name + ': ' + pick(['Chaos!', 'Out of the way!', 'Yeehaa!', 'Stampede!']), b.human.color);
     }
   }
+}
+
+// ---------------------------------------------------------------- hit effects
+const POW_PERSON = ['POW!', 'BAM!', 'WHAM!', 'BONK!', 'OOF!', 'YEET!'], POW_BULL = ['CLASH!', 'BOOM!', 'CRACK!', 'KA-THUD!'];
+function hitFx(kind, x, y, big) {
+  const bull = kind === 'bull';
+  S.fx.push({ type: 'ring', x, y, t: 0, max: bull ? 0.55 : 0.4, r0: 8, r1: bull ? 120 : big ? 80 : 60, color: bull ? '#fff1b0' : '#ffffff' });
+  if (bull) S.fx.push({ type: 'ring', x, y, t: -0.08, max: 0.5, r0: 6, r1: 80, color: '#ff8a3c' });
+  S.fx.push({ type: 'flash', x, y, t: 0, max: 0.18, r: bull ? 60 : 38 });
+  S.fx.push({ type: 'pop', x, y, t: 0, max: 0.9, text: pick(bull ? POW_BULL : POW_PERSON), color: bull ? '#ffd23f' : pick(['#ff5a3c', '#ffe14d', '#ffffff', '#ff8ad8']), rot: rand(-0.3, 0.3), big: bull || big });
+  const n = bull ? 26 : big ? 16 : 10;
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, TAU), sp = rand(120, bull ? 380 : 280);
+    S.sparks.push({ x, y, z: rand(10, 30), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, vz: rand(80, 320), t: rand(0.35, 0.7), max: 0.7,
+      c: bull ? pick(['#ffffff', '#ffe14d', '#ffb02e', '#ff7a2e']) : pick(['#ffffff', '#ffe14d', '#ff9a8a', '#fff3c4']) });
+  }
+  S.hitStop = Math.max(S.hitStop || 0, bull ? 0.09 : big ? 0.06 : 0.035);
+}
+function updateFx(dt) {
+  for (const f of S.fx) f.t += dt;
+  S.fx = S.fx.filter(f => f.t < f.max);
+  for (const p of S.sparks) { p.t -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vz -= 700 * dt; p.vx *= 0.96; p.vy *= 0.96; if (p.z < 0) { p.z = 0; p.vz *= -0.4; } }
+  S.sparks = S.sparks.filter(p => p.t > 0);
+}
+// draws rings / flashes / POW text for one view; P(x, y, h) projects world to screen
+function drawHitFx(P, flat) {
+  for (const f of S.fx) {
+    if (f.t < 0) continue;
+    const k = f.t / f.max;
+    if (f.type === 'ring') {
+      const r = f.r0 + (f.r1 - f.r0) * (1 - (1 - k) ** 3);
+      ctx.globalAlpha = (1 - k) * 0.9; ctx.strokeStyle = f.color; ctx.lineWidth = 6 * (1 - k) + 1;
+      ctx.beginPath();
+      for (let i = 0; i <= 28; i++) { const a = i / 28 * TAU, q = P(f.x + Math.cos(a) * r, f.y + Math.sin(a) * r, 3); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }
+      ctx.stroke();
+    } else if (f.type === 'flash') {
+      const [x, y] = P(f.x, f.y, flat ? 0 : 24), r = f.r * (0.6 + k);
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, 'rgba(255,255,240,' + (1 - k) + ')'); g.addColorStop(0.4, 'rgba(255,220,120,' + (0.7 * (1 - k)) + ')'); g.addColorStop(1, 'rgba(255,160,60,0)');
+      ctx.globalAlpha = 1; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+      // starburst spikes
+      ctx.fillStyle = 'rgba(255,255,255,' + (1 - k) + ')'; ctx.beginPath();
+      for (let i = 0; i < 16; i++) { const a = i / 16 * TAU + f.x, rr = i % 2 ? r * 0.35 : r * 1.1; i ? ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr) : ctx.moveTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+      ctx.fill();
+    } else if (f.type === 'pop') {
+      const [x, y] = P(f.x, f.y, flat ? 0 : 70 + k * 30);
+      const s = (k < 0.15 ? k / 0.15 * 1.35 : k < 0.25 ? 1.35 - (k - 0.15) * 3.5 : 1) * (f.big ? 1.25 : 1);
+      ctx.save(); ctx.translate(x, y - (flat ? 30 + k * 20 : 0)); ctx.rotate(f.rot); ctx.scale(s, s);
+      ctx.globalAlpha = k > 0.7 ? (1 - k) / 0.3 : 1;
+      ctx.font = '900 30px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round'; ctx.lineWidth = 9; ctx.strokeStyle = '#2a1206'; ctx.strokeText(f.text, 0, 0);
+      ctx.fillStyle = f.color; ctx.fillText(f.text, 0, 0);
+      ctx.restore();
+    }
+  }
+  ctx.globalAlpha = 1;
+  if (flat) for (const p of S.sparks) { ctx.fillStyle = p.c; ctx.globalAlpha = Math.min(1, p.t * 3); const [x, y] = P(p.x, p.y - p.z * 0.6, 0); ctx.fillRect(x - 2, y - 2, 4, 4); }
+  ctx.globalAlpha = 1;
 }
 
 // ---------------------------------------------------------------- corn
@@ -995,6 +1080,7 @@ function drawView(pl, vx, vy, vw, vh, cam) {
     ctx.beginPath(); ctx.arc(p.x + Math.cos(p.angle) * T.cornThrowDist, p.y + Math.sin(p.angle) * T.cornThrowDist, 10, 0, TAU); ctx.fill();
   }
   for (const f of S.floaters) if (vis(f.x, f.y)) { ctx.globalAlpha = Math.min(1, f.t * 2); outlinedText(f.txt, f.x, f.y, 18, f.color); ctx.globalAlpha = 1; }
+  drawHitFx((x, y) => [x, y], true);
   ctx.restore();
 
   // offscreen pointer to the other human player

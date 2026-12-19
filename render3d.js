@@ -196,7 +196,7 @@
   function instanced(geo, material, count) { const m = new THREE.InstancedMesh(geo, material, count); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; worldGroup.add(m); return m; }
   const whiteMat = () => new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
 
-  let bull3 = [], rings = [], dustMesh, kernels, shadows;
+  let bull3 = [], rings = [], dustMesh, kernels, shadows, sparks;
   function buildCharacters() {
     const n = S.people.length; peopleCap = n;
     PART.legs = instanced(legGeo, whiteMat(), n * 2);
@@ -226,6 +226,7 @@
     });
     dustMesh = instanced(G.sphereLo, new THREE.MeshStandardMaterial({ color: 0xd8bf94, transparent: true, opacity: 0.45, roughness: 1, depthWrite: false }), 400);
     kernels = instanced(G.sphereLo, new THREE.MeshStandardMaterial({ color: 0xf2c94c, roughness: 0.5 }), 600);
+    sparks = instanced(G.sphereLo, new THREE.MeshBasicMaterial({ color: 0xffffff }), 300);
   }
 
   function buildBull(b) {
@@ -267,6 +268,7 @@
   function compose(out, x, y, z, rx, ry, rz, sx, sy, sz) { _e.set(rx, ry, rz); _q.setFromEuler(_e); _p.set(x, y, z); _s.set(sx, sy, sz); return out.compose(_p, _q, _s); }
   function setPart(mesh, i, x, y, z, rx, ry, rz, sx, sy, sz) { compose(mPart, x, y, z, rx, ry, rz, sx, sy, sz); mOut.multiplyMatrices(mRoot, mPart); mesh.setMatrixAt(i, mOut); }
   const HIDE = new M4().makeScale(0, 0, 0);
+  const _zAxis = new V3(0, 0, 1), _dir = new V3();
 
   function syncPeople(t) {
     const ps = S.people;
@@ -280,7 +282,8 @@
       const hop = cheering ? Math.max(0, Math.sin(p.cheer)) * 4 : moving ? Math.abs(Math.sin(p.anim * 2.4)) * 2 : 0;
       const k = 1.12 * p.chunk;
       if (p.downed > 0) {
-        compose(mRoot, p.x, 9 * k, p.y, 0, -p.angle, Math.PI / 2, k, k, k);
+        const air = p.z || 0, spin = air > 0 ? S.t * (p.spin || 10) : 0;
+        compose(mRoot, p.x, 9 * k + air, p.y, spin, -p.angle, Math.PI / 2, k, k, k);
       } else compose(mRoot, p.x, hop, p.y, 0, -p.angle, 0, k, k, k);
       setPart(PART.legs, i * 2, 0, 11, 4.6, 0, 0, swing, 1, 1, 1);
       setPart(PART.legs, i * 2 + 1, 0, 11, -4.6, 0, 0, -swing, 1, 1, 1);
@@ -296,7 +299,8 @@
         setPart(PART.pupils, i * 2 + j, 10.8, 32.4, s * 4.3, 0, 0, 0, 1.6, p.downed > 0 ? 0.3 : 2.4, 2);
       }
       // blob shadow
-      compose(mOut, p.x + 2, 0.7, p.y + 2, 0, 0, 0, p.downed > 0 ? 15 : 11, 1, p.downed > 0 ? 15 : 11);
+      const sh = (p.downed > 0 ? 15 : 11) / (1 + (p.z || 0) / 60);
+      compose(mOut, p.x + 2, 0.7, p.y + 2, 0, 0, 0, sh, 1, sh);
       shadows.setMatrixAt(si++, mOut);
     }
     for (const k in PART) PART[k].instanceMatrix.needsUpdate = true;
@@ -312,7 +316,9 @@
       B.legs.forEach((l, i) => { l.visible = !sleeping; l.rotation.z = gait * (i === 0 || i === 3 ? 1 : -1) * Math.min(1, sp / 150) * 0.7; });
       B.body.position.y = sleeping ? -12 : Math.abs(gait) * Math.min(1, sp / 200) * 3;
       B.body.rotation.z = sleeping ? 0 : b.charge > 0 ? -0.08 : 0;
-      B.head.rotation.z = b.charge > 0 ? -0.45 : sleeping ? -0.25 : Math.sin(t * 1.3 + b.i) * 0.06;
+      const toss = b.toss > 0 ? Math.sin((1 - b.toss / 0.4) * Math.PI) * 0.75 : 0;
+      B.head.rotation.z = b.lunge > 0 ? -0.55 : toss > 0 ? toss : b.charge > 0 ? -0.45 : sleeping ? -0.25 : Math.sin(t * 1.3 + b.i) * 0.06;
+      B.body.rotation.z = b.lunge > 0 ? -0.12 : B.body.rotation.z;
       B.tail.rotation.x = Math.sin(t * 4 + b.i) * 0.5;
       for (const e of B.eyes) e.scale.y = sleeping ? 0.7 : 4.6;
       for (const p of B.pupils) p.visible = !sleeping;
@@ -337,6 +343,16 @@
     for (const p of S.piles) { const f = Math.min(1, p.life / 2); for (let i = 0; i < 7; i++) { const a = i * 2.4, r = (i % 3) * 4; kernel(p.x + Math.cos(a) * r, 2, p.y + Math.sin(a) * r, 3 * f); } }
     for (const c of S.corns) for (let i = 0; i < 4; i++) kernel(c.x + (i % 2) * 4 - 2, 12 + c.h + Math.floor(i / 2) * 4, c.y + (i % 2) * 2, 2.8);
     kernels.count = n; kernels.instanceMatrix.needsUpdate = true;
+    n = 0;
+    for (const p of S.sparks) {
+      if (n >= 300) break;
+      const r = 2.2 + 2.5 * Math.min(1, p.t / p.max * 1.5);
+      const vlen = Math.hypot(p.vx, p.vy, p.vz) || 1;
+      // stretch each spark along its motion for a streaky look
+      _p.set(p.x, p.z + 4, p.y); _s.set(r, r, r * (1 + vlen / 120)); _q.setFromUnitVectors(_zAxis, _dir.set(p.vx, p.vz, p.vy).normalize());
+      sparks.setMatrixAt(n, mOut.compose(_p, _q, _s)); sparks.setColorAt(n, _c.set(p.c)); n++;
+    }
+    sparks.count = n; sparks.instanceMatrix.needsUpdate = true; if (sparks.instanceColor) sparks.instanceColor.needsUpdate = true;
     for (const s of sacks) if (s.g3) {
       s.g3.corn.visible = s.t <= 0; s.g3.ring.visible = s.t <= 0;
       const k = 1 + 0.12 * Math.sin(t * 5); s.g3.ring.scale.set(k, k, k);
@@ -440,6 +456,7 @@
       if (p.human) { const [x, y] = P(p.x, p.y, 64); outlinedText('P' + (p.human.idx + 1), x, y, 14, p.human.color); }
       if (p.immune > 0 && Math.floor(S.t * 10) % 2) { const [x, y] = P(p.x, p.y, 18); ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 16, 0, TAU); ctx.stroke(); }
     }
+    drawHitFx(P, false);
     for (const f of S.floaters) { const [x, y] = P(f.x, f.y, 50 + (1.2 - f.t) * 30); ctx.globalAlpha = Math.min(1, f.t * 2); outlinedText(f.txt, x, y, 18, f.color); ctx.globalAlpha = 1; }
     ctx.restore();
 

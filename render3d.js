@@ -269,6 +269,7 @@
   function setPart(mesh, i, x, y, z, rx, ry, rz, sx, sy, sz) { compose(mPart, x, y, z, rx, ry, rz, sx, sy, sz); mOut.multiplyMatrices(mRoot, mPart); mesh.setMatrixAt(i, mOut); }
   const HIDE = new M4().makeScale(0, 0, 0);
   const _zAxis = new V3(0, 0, 1), _dir = new V3();
+  const _tUp = new M4().makeTranslation(0, -18, 0);
 
   function syncPeople(t) {
     const ps = S.people;
@@ -284,6 +285,10 @@
       if (p.downed > 0) {
         const air = p.z || 0, spin = air > 0 ? S.t * (p.spin || 10) : 0;
         compose(mRoot, p.x, 9 * k + air, p.y, spin, -p.angle, Math.PI / 2, k, k, k);
+      } else if (p.dodge > 0) { // dive roll: hop up and somersault about the body's middle
+        const prog = 1 - p.dodge / T.dodgeTime;
+        compose(mRoot, p.x, 18 * k + Math.sin(prog * Math.PI) * 16, p.y, 0, -p.angle, -prog * TAU, k, k, k);
+        mRoot.multiply(_tUp);
       } else compose(mRoot, p.x, hop, p.y, 0, -p.angle, 0, k, k, k);
       setPart(PART.legs, i * 2, 0, 11, 4.6, 0, 0, swing, 1, 1, 1);
       setPart(PART.legs, i * 2 + 1, 0, 11, -4.6, 0, 0, -swing, 1, 1, 1);

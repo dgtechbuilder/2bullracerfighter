@@ -42,6 +42,9 @@ restart the match, or exit to the main menu.
 
 ## Tips
 
+- Villagers: double-tap any direction (or flick the stick/joystick twice) to dive-roll that way.
+  You can't be hit mid-roll, and there's a short cooldown.
+
 - Corn on the ground lures bulls: lay a trail and lead them to sleep.
 - Some farm plots are fenced with two gates. Fences stop bulls but not people. Narrow alleys in town are too tight for a bull.
 - Tree canopies hide you on screen, not from the bulls.

@@ -43,6 +43,7 @@ const T = {
   downedNpc: 5, downedPlayer: 2.5, getUpImmune: 1.5,
   cornStart: 3, cornMax: 6, cornThrowDist: 280, cornFlight: 0.55, pileLife: 22,
   hornReach: 34, hornArc: 1.25, lungeRange: 85, lungeArc: 1.2, lungeTime: 0.26, lungeSpeed: 420, lungeCd: 1.0,
+  dodgeTime: 0.24, dodgeSpeed: 560, dodgeCd: 0.65, doubleTap: 0.3,
   drowsyToSleep: 3, sleepNpc: 11, sleepPlayer: 7,
   score: { hitPerson: 10, hitPlayer: 30, hitBull: 15, cornEaten: 10, bullAsleep: 60, survivePerSec: 1 },
 };
@@ -99,9 +100,43 @@ function readInput(i) {
   }
   const m = Math.hypot(x, y);
   if (m > 1) { x /= m; y /= m; }
+  const sx = x, sy = y;
   // in the isometric view, screen-up is diagonal in the world: rotate the stick 45 degrees
-  if (R3) { const wx = (x + y) * Math.SQRT1_2, wy = (y - x) * Math.SQRT1_2; x = wx; y = wy; }
-  return { x, y, act, actPressed, sprint };
+  [x, y] = toWorld(x, y);
+  return { x, y, sx, sy, act, actPressed, sprint };
+}
+function toWorld(x, y) { return R3 ? [(x + y) * Math.SQRT1_2, (y - x) * Math.SQRT1_2] : [x, y]; }
+
+// Double-tap a direction to dodge. Keys count each press; a stick or the touch joystick
+// counts each flick out from the centre.
+const tapState = [{ code: null, t: -9, mag: 0, dir: 0, flickT: -9 }, { code: null, t: -9, mag: 0, dir: 0, flickT: -9 }];
+const DIR_VEC = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+function detectDoubleTap(i, inp, now) {
+  const st = tapState[i], b = BINDS[i];
+  let dodge = null;
+  for (const d of ['up', 'down', 'left', 'right']) {
+    if (!b[d] || !pressed[b[d]]) continue;
+    if (st.code === b[d] && now - st.t < T.doubleTap) { dodge = DIR_VEC[d]; st.code = null; }
+    else { st.code = b[d]; st.t = now; }
+  }
+  // analog: stick / touch flicks (keyboard keys also move the vector, so ignore it if keys did it)
+  const p = padState[i], m = Math.hypot(inp.sx, inp.sy);
+  const analog = (p && Math.hypot(p.x, p.y) > 0.2) || (i === 0 && TOUCH.on && Math.hypot(TOUCH.x, TOUCH.y) > 0.05);
+  if (analog && m > 0.75 && st.mag <= 0.35) {
+    const a = Math.atan2(inp.sy, inp.sx);
+    if (now - st.flickT < T.doubleTap + 0.05 && Math.abs(angDiff(a, st.dir)) < 0.7) { dodge = [Math.cos(a), Math.sin(a)]; st.flickT = -9; }
+    else { st.flickT = now; st.dir = a; }
+  }
+  st.mag = m;
+  return dodge;
+}
+function startDodge(p, angle) {
+  p.dodge = T.dodgeTime; p.dodgeCd = T.dodgeCd; p.dodgeDir = angle;
+  p.angle = angle;
+  p.vx = Math.cos(angle) * T.dodgeSpeed; p.vy = Math.sin(angle) * T.dodgeSpeed;
+  p.immune = Math.max(p.immune, T.dodgeTime + 0.08); // brief invincibility while diving
+  dust(p.x, p.y, 6, 'rgba(220,200,160,', 0.8);
+  if (p.human) { Sound.tone(900, 0.12, 'triangle', 0.06, -600); S.fx.push({ type: 'ring', x: p.x, y: p.y, t: 0, max: 0.3, r0: 6, r1: 40, color: p.human.color }); }
 }
 
 // ---------------------------------------------------------------- sound
@@ -473,7 +508,7 @@ class Person {
     this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.r = T.personR; this.angle = rand(0, TAU);
     this.shirt = pick(SHIRTS); this.skin = pick(SKINS); this.hat = Math.random() < 0.3 ? pick(['#e8d7a8', '#c23b2f', '#222', '#2f6fbf']) : null;
     this.home = home; this.downed = 0; this.immune = 0; this.anim = rand(0, 10);
-    this.speed = rand(0.85, 1.15); this.human = null; this.brave = Math.random() < 0.12; this.corn = this.brave ? 2 : 0; this.throwCd = rand(0, 3);
+    this.speed = rand(0.85, 1.15); this.dodge = 0; this.dodgeCd = 0; this.human = null; this.brave = Math.random() < 0.12; this.corn = this.brave ? 2 : 0; this.throwCd = rand(0, 3);
     this.ai = { t: rand(0, 0.3), dir: null, wander: null, flee: false };
     this.stamina = 1; this.cheer = rand(0, TAU);
   }
@@ -592,6 +627,8 @@ function updatePlayer(pl, dt) {
     if (inp.actPressed && e.chargeCd <= 0 && e.charge <= 0) startCharge(e);
   } else {
     if (e.downed > 0) return;
+    const tap = detectDoubleTap(pl.idx, inp, S.t);
+    if (tap && e.dodgeCd <= 0 && e.dodge <= 0) { const [wx, wy] = toWorld(tap[0], tap[1]); startDodge(e, Math.atan2(wy, wx)); }
     if (inp.actPressed) {
       if (e.corn > 0) throwCorn(e, e.angle);
       else feed('P' + (pl.idx + 1) + ': out of corn! Grab a sack', pl.color);
@@ -783,6 +820,25 @@ function updatePerson(p, dt) {
   for (const s of sacks) if (s.t <= 0 && (p.human || (p.brave && p.corn === 0)) && dist2(p, s) < 26 * 26) {
     const max = p.human ? T.cornMax : 2;
     if (p.corn < max) { p.corn = Math.min(max, p.corn + 3); s.t = 15; if (p.human) { Sound.pickup(); floater(s.x, s.y - 10, 'CORN +3', '#ffe14d'); } }
+  }
+  p.dodgeCd = Math.max(0, (p.dodgeCd || 0) - dt);
+  if (p.dodge > 0) { // mid dive-roll: keep the burst of speed, ignore steering
+    p.dodge -= dt;
+    const k = 1 - Math.min(1, dt * 4); p.vx *= k; p.vy *= k;
+    p.x += p.vx * dt; p.y += p.vy * dt; resolve(p, false);
+    p.anim += Math.hypot(p.vx, p.vy) * dt * 0.12;
+    if (p.dodge <= 0) { p.vx *= 0.4; p.vy *= 0.4; }
+    return;
+  }
+  // nimble villagers sometimes dive out of the way of a charging or lunging bull
+  if (!p.human && p.dodgeCd <= 0 && p.brave !== undefined) {
+    for (const b of S.bulls) {
+      if (!(b.charge > 0 || b.lunge > 0)) continue;
+      const dx = p.x - b.x, dy = p.y - b.y, d = Math.hypot(dx, dy);
+      if (d > 90 || Math.abs(angDiff(b.angle, Math.atan2(dy, dx))) > 0.6) continue;
+      p.dodgeCd = 1.2;
+      if (Math.random() < 0.35) { const side = (dx * Math.sin(b.angle) - dy * Math.cos(b.angle)) > 0 ? 1 : -1; startDodge(p, b.angle + side * Math.PI / 2); return; }
+    }
   }
   let desired = null, speed = T.personWalk * p.speed;
   if (p.human) {
@@ -1250,7 +1306,7 @@ function drawPlayerHUD(pl, vx, vy, vw, vh) {
     smallText(S.phase === 'stampede' ? 'Dodge the bulls! Feed them corn.' : 'Watch the fight, grab corn sacks', x + 12, y + 54, 12, '#ddd', 'left');
   }
   const ctl = moveName(pl.idx) + ' move · ' + bindName(pl.idx, 'act', 1) + (pl.role === 'bull' ? ' charge · ' : ' throw corn · ') +
-              bindName(pl.idx, 'sprint', 1) + (pl.role === 'bull' ? ' trot' : ' sprint') + ' · Esc pause';
+              bindName(pl.idx, 'sprint', 1) + (pl.role === 'bull' ? ' trot' : ' sprint · double-tap to dodge') + ' · Esc pause';
   smallText(ctl, x + 4, y - 10, 11, 'rgba(255,255,255,0.7)', 'left');
 }
 
@@ -1268,7 +1324,7 @@ function drawPlayerHUDTouch(pl, x, y) {
     smallText('Corn ' + e.corn + '/' + T.cornMax, x + 10, y + 32, 12, '#ffe14d', 'left');
     ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(x + 112, y + 27, 78, 9);
     ctx.fillStyle = e.stamina > 0.25 ? '#5fd35f' : '#e0a030'; ctx.fillRect(x + 112, y + 27, 78 * e.stamina, 9);
-    smallText(S.phase === 'stampede' ? 'Dodge! Feed them corn.' : 'Grab corn sacks', x + 10, y + 46, 11, '#ddd', 'left');
+    smallText('Flick the stick twice to dive', x + 10, y + 46, 11, '#ddd', 'left');
   }
 }
 
@@ -1349,7 +1405,7 @@ function drawTitle() {
     ctx.strokeStyle = role ? col : 'rgba(255,255,255,0.2)'; ctx.lineWidth = 3; roundRect(ctx, cx, cy, cw, 150, 14); ctx.stroke();
     smallText('PLAYER ' + (i + 1), cx + cw / 2, cy + 22, 16, col);
     smallText(role === 'bull' ? '🐂  BULL' : role === 'runner' ? '🏃  VILLAGER' : '— not playing —', cx + cw / 2, cy + 55, 24, role ? '#fff' : '#888');
-    smallText(role === 'bull' ? 'Ram bulls, flatten the crowd' : role === 'runner' ? 'Dodge bulls, throw sleepy corn' : '', cx + cw / 2, cy + 84, 13, '#ddd');
+    smallText(role === 'bull' ? 'Ram bulls, flatten the crowd' : role === 'runner' ? 'Double-tap a direction to dive, throw sleepy corn' : '', cx + cw / 2, cy + 84, 13, '#ddd');
     smallText(i === 0 ? 'Press ' + bindName(0, 'act', 1) + ' to switch role' : 'Press ' + bindName(1, 'act', 1) + ' to join / switch', cx + cw / 2, cy + 112, 13, '#ffcf9a');
     smallText(moveName(i) + ' · ' + bindName(i, 'act', 1) + ' action · ' + bindName(i, 'sprint', 1), cx + cw / 2, cy + 132, 12, '#aaa');
   }

@@ -35,7 +35,10 @@ Bull fight (≈20s) → Stampede (≈30s), three times, with a longer final stam
 | Charge (bull) / throw corn (villager) | F | Enter |
 | Trot (bull) / sprint (villager) | Left Shift | Right Shift |
 
-Gamepads work too (stick to move, A to act, B/RT to sprint, Start to begin). P or Esc pauses.
+Gamepads work too (stick to move, A to act, B/RT to sprint, Start to begin).
+
+**Pause menu** (Esc, P or Start): resume, change any key for either player (saved in the browser),
+restart the match, or exit to the main menu.
 
 ## Tips
 
@@ -43,6 +46,11 @@ Gamepads work too (stick to move, A to act, B/RT to sprint, Start to begin). P o
 - Some farm plots are fenced with two gates. Fences stop bulls but not people. Narrow alleys in town are too tight for a bull.
 - Tree canopies hide you on screen, not from the bulls.
 - Grab glowing corn sacks to refill (max 6).
+
+## Hosting on GitHub Pages
+
+It's a static site with no build step. In the repo's **Settings → Pages**, choose
+**Deploy from a branch**, pick the default branch and `/ (root)`, and save.
 
 ## Files
 

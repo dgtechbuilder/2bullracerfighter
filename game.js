@@ -51,6 +51,7 @@ const keys = {};
 const pressed = {};
 const BLOCK = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Enter', 'ShiftLeft', 'ShiftRight', 'Slash']);
 window.addEventListener('keydown', e => {
+  if (S.menu && S.menu.waiting) { e.preventDefault(); if (e.code !== 'Escape') applyBind(e.code); S.menu.waiting = null; Sound.pickup(); return; }
   if (!keys[e.code]) pressed[e.code] = true;
   keys[e.code] = true;
   if (BLOCK.has(e.code)) e.preventDefault();
@@ -76,6 +77,8 @@ function readPad(i) {
   const s = { x: ax + (b(15) ? 1 : 0) - (b(14) ? 1 : 0), y: ay + (b(13) ? 1 : 0) - (b(12) ? 1 : 0), act: b(0) || b(2), sprint: b(1) || b(5) || b(7), start: b(9), toggle: b(3) };
   const prev = padPrev[i];
   s.actPressed = s.act && !prev.act; s.startPressed = s.start && !prev.start; s.togglePressed = s.toggle && !prev.toggle;
+  s.up = s.y < -0.5; s.down = s.y > 0.5; s.left = s.x < -0.5; s.right = s.x > 0.5; s.back = b(1);
+  s.upPressed = s.up && !prev.up; s.downPressed = s.down && !prev.down; s.leftPressed = s.left && !prev.left; s.rightPressed = s.right && !prev.right; s.backPressed = s.back && !prev.back;
   padPrev[i] = s;
   return s;
 }
@@ -170,6 +173,23 @@ function blocked(x, y, r, isBull) {
   return false;
 }
 // push a circle entity out of obstacles; returns true if it hit something
+// Cancel the part of the velocity that pushes into an obstacle so entities slide along it.
+// Round things (trees, huts) also get a sideways nudge when hit head-on, so you glance off
+// them instead of getting pinned.
+function slide(e, nx, ny, round) {
+  if (e.vx === undefined) return;
+  const vn = e.vx * nx + e.vy * ny;
+  if (vn >= 0) return;
+  e.vx -= vn * nx; e.vy -= vn * ny;
+  if (!round) return;
+  const tx = -ny, ty = nx, vt = e.vx * tx + e.vy * ty;
+  if (Math.abs(vt) < -vn * 0.6) {
+    const side = vt !== 0 ? Math.sign(vt) : (e.slideSide || 1);
+    e.slideSide = side;
+    e.vx += tx * side * -vn * 0.9; e.vy += ty * side * -vn * 0.9;
+  }
+}
+// returns 0 (no hit), 1 (hit a wall/fence/building) or 2 (glanced off something round)
 function resolve(e, isBull) {
   let hit = false;
   const list = nearObstacles(e.x, e.y, e.r, _near);
@@ -179,8 +199,8 @@ function resolve(e, isBull) {
       const cx = clamp(e.x, o.x, o.x + o.w), cy = clamp(e.y, o.y, o.y + o.h);
       let dx = e.x - cx, dy = e.y - cy; const d2 = dx * dx + dy * dy;
       if (d2 < e.r * e.r) {
-        hit = true;
-        if (d2 > 0.0001) { const d = Math.sqrt(d2); e.x = cx + dx / d * e.r; e.y = cy + dy / d * e.r; }
+        hit = 1;
+        if (d2 > 0.0001) { const d = Math.sqrt(d2); e.x = cx + dx / d * e.r; e.y = cy + dy / d * e.r; slide(e, dx / d, dy / d, false); }
         else { // centre inside rect: push out along smallest axis
           const l = e.x - o.x, rr = o.x + o.w - e.x, t = e.y - o.y, b = o.y + o.h - e.y, m = Math.min(l, rr, t, b);
           if (m === l) e.x = o.x - e.r; else if (m === rr) e.x = o.x + o.w + e.r; else if (m === t) e.y = o.y - e.r; else e.y = o.y + o.h + e.r;
@@ -188,7 +208,7 @@ function resolve(e, isBull) {
       }
     } else {
       const dx = e.x - o.x, dy = e.y - o.y, d = Math.hypot(dx, dy), m = e.r + o.r;
-      if (d < m) { hit = true; const nx = d > 0.001 ? dx / d : 1, ny = d > 0.001 ? dy / d : 0; e.x = o.x + nx * m; e.y = o.y + ny * m; }
+      if (d < m) { hit = hit || 2; const nx = d > 0.001 ? dx / d : 1, ny = d > 0.001 ? dy / d : 0; e.x = o.x + nx * m; e.y = o.y + ny * m; slide(e, nx, ny, true); }
     }
   }
   e.x = clamp(e.x, e.r, WW - e.r); e.y = clamp(e.y, e.r, WH - e.r);
@@ -519,7 +539,12 @@ function dust(x, y, n, color = 'rgba(190,160,110,', spread = 1) {
 function update(dt) {
   for (let i = 0; i < 2; i++) padState[i] = readPad(i);
   if (S.mode !== 'play') { updateMenus(); return; }
-  if (pressed['Escape'] || pressed['KeyP']) { S.paused = !S.paused; }
+  const padStart = (padState[0] && padState[0].startPressed) || (padState[1] && padState[1].startPressed);
+  if (pressed['Escape'] || pressed['KeyP'] || padStart) {
+    if (!S.paused) openPause();
+    else if (!S.menu || S.menu.screen === 'main' || pressed['KeyP'] || padStart) closePause();
+    else S.menu = { screen: 'main', sel: 1 };
+  } else if (S.paused) updatePauseMenu();
   if (S.paused) return;
 
   S.t += dt; S.phaseT -= dt;
@@ -642,7 +667,7 @@ function updateBull(b, dt) {
   if (desired !== null && b.charge <= 0) b.angle += angDiff(b.angle, desired) * Math.min(1, dt * 6);
   const sp = Math.hypot(b.vx, b.vy);
   b.anim += sp * dt * 0.08;
-  if (b.charge > 0 && hitWall && sp < T.bullCharge * 0.6) { // rammed a wall
+  if (b.charge > 0 && hitWall === 1 && sp < T.bullCharge * 0.6) { // rammed a wall
     b.charge = 0; b.stun = 0.8; S.shake = Math.max(S.shake, 0.25); dust(b.x + Math.cos(b.angle) * 22, b.y + Math.sin(b.angle) * 22, 10); Sound.thud();
   }
   b.mooT -= dt; if (b.mooT < 0) { b.mooT = rand(6, 14); if (!b.human) Sound.moo(); }
@@ -894,8 +919,8 @@ function updateCorn(dt) {
 function updateMenus() {
   const p0 = padState[0], p1 = padState[1];
   if (S.mode === 'title') {
-    if (pressed['KeyF'] || pressed['KeyE'] || (p0 && p0.togglePressed)) { S.roles[0] = S.roles[0] === 'bull' ? 'runner' : 'bull'; Sound.pickup(); }
-    if (pressed['Enter'] || pressed['Slash'] || pressed['Numpad0'] || (p1 && (p1.togglePressed || p1.actPressed))) {
+    if (BINDS[0].act.some(k => pressed[k]) || pressed['KeyF'] || (p0 && p0.togglePressed)) { S.roles[0] = S.roles[0] === 'bull' ? 'runner' : 'bull'; Sound.pickup(); }
+    if (BINDS[1].act.some(k => pressed[k]) || pressed['Enter'] || (p1 && (p1.togglePressed || p1.actPressed))) {
       S.roles[1] = S.roles[1] === null ? 'runner' : S.roles[1] === 'runner' ? 'bull' : null; Sound.pickup();
     }
     if (pressed['Space'] || (p0 && p0.startPressed) || (p1 && p1.startPressed)) startMatch();
@@ -929,9 +954,7 @@ function render() {
   if (S.mode === 'over') drawOver();
   drawPausedOverlay();
 }
-function drawPausedOverlay() {
-  if (S.paused) { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, VW, VH); bigText('PAUSED', VW / 2, TOUCH.on ? VH * 0.32 : VH / 2, 48, '#fff'); if (!TOUCH.on) smallText('Press P or Esc to resume', VW / 2, VH / 2 + 40, 16, '#ddd'); }
-}
+function drawPausedOverlay() { if (S.paused) drawPauseMenu(); }
 
 function drawView(pl, vx, vy, vw, vh, cam) {
   const zoom = clamp(Math.min(vw / (S.players.length > 1 ? 760 : 1000), vh / 620), 0.6, 1.5);
@@ -1140,8 +1163,8 @@ function drawPlayerHUD(pl, vx, vy, vw, vh) {
     ctx.fillStyle = e.stamina > 0.25 ? '#5fd35f' : '#e0a030'; ctx.fillRect(x + 120, y + 32, 115 * e.stamina, 10);
     smallText(S.phase === 'stampede' ? 'Dodge the bulls! Feed them corn.' : 'Watch the fight, grab corn sacks', x + 12, y + 54, 12, '#ddd', 'left');
   }
-  const ctl = pl.idx === 0 ? (pl.role === 'bull' ? 'WASD move · F charge · Shift trot' : 'WASD move · F throw corn · Shift sprint')
-                           : (pl.role === 'bull' ? 'Arrows move · Enter charge · RShift trot' : 'Arrows move · Enter throw · RShift sprint');
+  const ctl = moveName(pl.idx) + ' move · ' + bindName(pl.idx, 'act', 1) + (pl.role === 'bull' ? ' charge · ' : ' throw corn · ') +
+              bindName(pl.idx, 'sprint', 1) + (pl.role === 'bull' ? ' trot' : ' sprint') + ' · Esc pause';
   smallText(ctl, x + 4, y - 10, 11, 'rgba(255,255,255,0.7)', 'left');
 }
 
@@ -1241,8 +1264,8 @@ function drawTitle() {
     smallText('PLAYER ' + (i + 1), cx + cw / 2, cy + 22, 16, col);
     smallText(role === 'bull' ? '🐂  BULL' : role === 'runner' ? '🏃  VILLAGER' : '— not playing —', cx + cw / 2, cy + 55, 24, role ? '#fff' : '#888');
     smallText(role === 'bull' ? 'Ram bulls, flatten the crowd' : role === 'runner' ? 'Dodge bulls, throw sleepy corn' : '', cx + cw / 2, cy + 84, 13, '#ddd');
-    smallText(i === 0 ? 'Press F to switch role' : 'Press Enter to join / switch', cx + cw / 2, cy + 112, 13, '#ffcf9a');
-    smallText(i === 0 ? 'WASD · F action · Left Shift' : 'Arrows · Enter action · Right Shift', cx + cw / 2, cy + 132, 12, '#aaa');
+    smallText(i === 0 ? 'Press ' + bindName(0, 'act', 1) + ' to switch role' : 'Press ' + bindName(1, 'act', 1) + ' to join / switch', cx + cw / 2, cy + 112, 13, '#ffcf9a');
+    smallText(moveName(i) + ' · ' + bindName(i, 'act', 1) + ' action · ' + bindName(i, 'sprint', 1), cx + cw / 2, cy + 132, 12, '#aaa');
   }
   const r = S.roles.filter(Boolean);
   const modeTxt = r.length < 2 ? 'Solo game' : r[0] === r[1] ? 'Co-op: both on team ' + (r[0] === 'bull' ? 'BULLS' : 'CROWD') : 'Versus: Bull vs Villager';
@@ -1269,6 +1292,129 @@ function drawOver() {
   smallText('Bulls ' + S.score.bulls + '   ·   Crowd ' + S.score.crowd, VW / 2, VH * 0.48, 26, '#fff');
   smallText('People flattened ' + S.stats.peopleHit + '  ·  Bull clashes ' + S.stats.bullClashes + '  ·  Bulls put to sleep ' + S.stats.bullsSlept + '  ·  Corn thrown ' + S.stats.cornThrown, VW / 2, VH * 0.48 + 40, 16, '#ddd');
   if (S.overT > 1) smallText('Press SPACE to return to the menu', VW / 2, VH * 0.65, 18, '#ffcf9a');
+}
+
+// ---------------------------------------------------------------- pause menu + key rebinding
+const DEFAULT_BINDS = JSON.parse(JSON.stringify(BINDS));
+const BIND_KEY = 'bullRacerBinds.v1';
+(function loadBinds() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(BIND_KEY) || 'null');
+    if (Array.isArray(saved) && saved.length === 2) saved.forEach((b, i) => { for (const k in DEFAULT_BINDS[i]) if (b && b[k] !== undefined) BINDS[i][k] = b[k]; });
+  } catch (e) { /* storage unavailable: keep defaults */ }
+})();
+function saveBinds() { try { localStorage.setItem(BIND_KEY, JSON.stringify(BINDS)); } catch (e) { /* ignore */ } }
+const BIND_ROWS = [['up', 'Move up'], ['down', 'Move down'], ['left', 'Move left'], ['right', 'Move right'], ['act', 'Charge / throw corn'], ['sprint', 'Trot / sprint']];
+const KEY_NAMES = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift', ControlLeft: 'L-Ctrl', ControlRight: 'R-Ctrl',
+  AltLeft: 'L-Alt', AltRight: 'R-Alt', Space: 'Space', Enter: 'Enter', NumpadEnter: 'Num Enter', Slash: '/', Period: '.', Comma: ',', Semicolon: ';', Quote: "'",
+  BracketLeft: '[', BracketRight: ']', Backslash: '\\', Minus: '-', Equal: '=', Backquote: '`', Tab: 'Tab', Backspace: 'Backspace', NumpadDecimal: 'Num .', CapsLock: 'Caps' };
+function keyName(code) {
+  if (!code) return '—';
+  if (KEY_NAMES[code]) return KEY_NAMES[code];
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Numpad')) return 'Num ' + code.slice(6);
+  return code;
+}
+function bindName(i, action, max = 3) {
+  const v = BINDS[i][action];
+  const list = (Array.isArray(v) ? v : [v]).filter(Boolean);
+  return list.length ? list.slice(0, max).map(keyName).join(' / ') : '—';
+}
+function moveName(i) {
+  const b = BINDS[i];
+  if (b.up === 'KeyW' && b.left === 'KeyA' && b.down === 'KeyS' && b.right === 'KeyD') return 'WASD';
+  if (b.up === 'ArrowUp' && b.left === 'ArrowLeft' && b.down === 'ArrowDown' && b.right === 'ArrowRight') return 'Arrows';
+  return [b.up, b.left, b.down, b.right].map(keyName).join('');
+}
+function applyBind(code) {
+  const { player, action } = S.menu.waiting;
+  // a key does one job: take it off anything else that used it
+  for (const b of BINDS) for (const k in b) {
+    if (Array.isArray(b[k])) b[k] = b[k].filter(c => c !== code);
+    else if (b[k] === code) b[k] = '';
+  }
+  BINDS[player][action] = Array.isArray(DEFAULT_BINDS[player][action]) ? [code] : code;
+  saveBinds();
+}
+function openPause() { S.paused = true; S.menu = { screen: 'main', sel: 0 }; for (const k in keys) keys[k] = false; }
+function closePause() { S.paused = false; S.menu = null; }
+const PAUSE_ITEMS = [
+  ['Resume', () => closePause()],
+  ['Controls', () => { S.menu = { screen: 'controls', sel: 0, player: 0 }; }],
+  ['Restart match', () => { closePause(); startMatch(); }],
+  ['Exit to main menu', () => { closePause(); S.mode = 'title'; }],
+];
+function controlRows() {
+  const rows = BIND_ROWS.map(([action, label]) => ({ label, value: bindName(S.menu.player, action), fn: () => { S.menu.waiting = { player: S.menu.player, action }; } }));
+  rows.push({ label: 'Reset to defaults', fn: () => { BINDS.forEach((b, i) => Object.assign(b, JSON.parse(JSON.stringify(DEFAULT_BINDS[i])))); saveBinds(); Sound.pickup(); } });
+  rows.push({ label: 'Back', fn: () => { S.menu = { screen: 'main', sel: 1 }; } });
+  return rows;
+}
+function menuInput() {
+  const p = [padState[0], padState[1]].filter(Boolean);
+  const any = (codes, f) => codes.some(c => pressed[c]) || p.some(q => q[f]);
+  const navUp = ['ArrowUp', 'KeyW', BINDS[0].up, BINDS[1].up], navDown = ['ArrowDown', 'KeyS', BINDS[0].down, BINDS[1].down];
+  const navLeft = ['ArrowLeft', 'KeyA', BINDS[0].left, BINDS[1].left], navRight = ['ArrowRight', 'KeyD', BINDS[0].right, BINDS[1].right];
+  return {
+    up: any(navUp, 'upPressed'), down: any(navDown, 'downPressed'), left: any(navLeft, 'leftPressed'), right: any(navRight, 'rightPressed'),
+    ok: any(['Enter', 'NumpadEnter', 'Space', 'KeyF', ...BINDS[0].act, ...BINDS[1].act], 'actPressed'),
+    back: any(['Backspace'], 'backPressed'),
+  };
+}
+function updatePauseMenu() {
+  const m = S.menu; if (!m || m.waiting) return;
+  const inp = menuInput();
+  const items = m.screen === 'main' ? PAUSE_ITEMS.map(([label, fn]) => ({ label, fn })) : controlRows();
+  if (inp.up) { m.sel = (m.sel + items.length - 1) % items.length; Sound.tone(500, 0.04, 'triangle', 0.05); }
+  if (inp.down) { m.sel = (m.sel + 1) % items.length; Sound.tone(500, 0.04, 'triangle', 0.05); }
+  if (m.screen === 'controls' && (inp.left || inp.right)) { m.player = 1 - m.player; Sound.tone(600, 0.04, 'triangle', 0.05); }
+  if (inp.back) { if (m.screen === 'main') closePause(); else S.menu = { screen: 'main', sel: 1 }; return; }
+  if (inp.ok) { Sound.pickup(); items[m.sel].fn(); }
+}
+// clickable / tappable regions of the pause menu, rebuilt every frame it is drawn
+let menuHits = [];
+canvas.addEventListener('pointerdown', e => {
+  if (!S.paused || !S.menu) return;
+  if (S.menu.waiting) { S.menu.waiting = null; return; } // tap elsewhere cancels "press a key"
+  const x = e.clientX, y = e.clientY;
+  const h = menuHits.find(r => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+  if (h) { e.preventDefault(); Sound.pickup(); h.fn(); }
+});
+function drawPauseMenu() {
+  menuHits = [];
+  const m = S.menu || { screen: 'main', sel: 0 };
+  ctx.fillStyle = 'rgba(10,6,3,0.66)'; ctx.fillRect(0, 0, VW, VH);
+  const main = m.screen === 'main';
+  const items = main ? PAUSE_ITEMS.map(([label, fn]) => ({ label, fn })) : controlRows();
+  const rowH = main ? 52 : 40, pw = Math.min(main ? 380 : 540, VW - 24);
+  const head = main ? 70 : 118, ph = head + items.length * rowH + 44;
+  const px = VW / 2 - pw / 2, py = Math.max(8, VH / 2 - ph / 2);
+  ctx.fillStyle = 'rgba(32,20,10,0.96)'; roundRect(ctx, px, py, pw, ph, 18); ctx.fill();
+  ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 3; roundRect(ctx, px, py, pw, ph, 18); ctx.stroke();
+  bigText(main ? 'PAUSED' : 'CONTROLS', VW / 2, py + 38, 34, '#ffe14d');
+  if (!main) {
+    for (let i = 0; i < 2; i++) {
+      const tw = 130, tx = VW / 2 + (i ? 6 : -6 - tw), ty = py + 66, on = m.player === i, col = i ? '#3fd2ff' : '#ffd23f';
+      ctx.fillStyle = on ? col : 'rgba(255,255,255,0.08)'; roundRect(ctx, tx, ty, tw, 34, 10); ctx.fill();
+      smallText('Player ' + (i + 1), tx + tw / 2, ty + 17, 15, on ? '#2a1a0a' : '#ddd');
+      menuHits.push({ x: tx, y: ty, w: tw, h: 34, fn: () => { m.player = i; } });
+    }
+  }
+  items.forEach((it, i) => {
+    const y = py + head + i * rowH, sel = i === m.sel;
+    if (sel) { ctx.fillStyle = 'rgba(255,210,63,0.22)'; roundRect(ctx, px + 14, y + 3, pw - 28, rowH - 6, 10); ctx.fill(); }
+    const waiting = m.waiting && !main && i < BIND_ROWS.length && BIND_ROWS[i][0] === m.waiting.action;
+    if (main || it.value === undefined) smallText((sel ? '▶  ' : '') + it.label, VW / 2, y + rowH / 2, main ? 20 : 16, sel ? '#fff' : '#d8c8b0');
+    else {
+      smallText(it.label, px + 32, y + rowH / 2, 16, sel ? '#fff' : '#d8c8b0', 'left');
+      smallText(waiting ? 'Press a key… (Esc cancels)' : it.value, px + pw - 32, y + rowH / 2, 16, waiting ? '#ffe14d' : sel ? '#ffe14d' : '#fff', 'right');
+    }
+    menuHits.push({ x: px + 14, y, w: pw - 28, h: rowH, fn: () => { m.sel = i; it.fn(); } });
+  });
+  const hint = main ? (TOUCH.on ? 'Tap an option' : '↑ ↓ choose · Enter select · Esc resume')
+    : (TOUCH.on ? 'Key changes need a keyboard. Touch controls stay the same.' : '↑ ↓ choose · Enter change key · ← → switch player · Esc back');
+  smallText(hint, VW / 2, py + ph - 22, 13, 'rgba(255,255,255,0.65)');
 }
 
 // ---------------------------------------------------------------- loop

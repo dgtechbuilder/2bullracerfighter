@@ -76,7 +76,8 @@
 
   // ---- keep the overlay in step with the game
   function sync() {
-    const mode = S.mode === 'play' && S.paused ? 'paused' : (S.mode === 'over' && S.overT <= 1 ? 'none' : S.mode);
+    // the pause menu is drawn on the canvas and is tappable, so hide the old overlay buttons
+    const mode = S.mode === 'play' && S.paused ? 'none' : (S.mode === 'over' && S.overT <= 1 ? 'none' : S.mode);
     if (ui.dataset.mode !== mode) ui.dataset.mode = mode;
     const pl = S.players[0];
     if (S.mode === 'play' && pl) {

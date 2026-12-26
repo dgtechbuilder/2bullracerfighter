@@ -18,6 +18,15 @@
     if (!on) { TOUCH.x = TOUCH.y = 0; TOUCH.act = TOUCH.sprint = false; }
   }
   setTouchMode(TOUCH.on);
+  // Controllers: hide the thumb controls while one is in use, bring them back if it drops out on a phone.
+  const pause = () => { if (S.mode === 'play' && !S.paused) openPause(); };
+  Pad.init({
+    onmode(on) { if (on) { setTouchMode(false); Sound.unlock(); } },
+    onlost() { pause(); if (!Pad.list.length && matchMedia('(pointer: coarse)').matches) setTouchMode(true); },
+    onpanel(open) { if (open) pause(); },
+    rows: [['Move', 'Left stick or d-pad', 'WASD (player 2: arrows)'], ['Bull: charge. Villager: throw corn', '{0} or {2}', 'F or E (player 2: Enter)'], ['Sprint, or trot as a bull', '{7} or {5}', 'Left Shift (player 2: right Shift)'], ['Villager: dive', '{1}, or flick the stick twice', 'Double-tap a direction'],
+      ['Switch role on the title', '{3}', 'F (player 2: Enter)'], ['Start a match', '{ok} or {9}', 'Space'], ['Pause', '{9}', 'Esc or P'], ['This list', '{8}', 'F2']],
+  });
   // A real finger turns the controls on, a real key press turns them off (hybrid laptops/tablets).
   window.addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && !TOUCH.on) setTouchMode(true); }, true);
   window.addEventListener('keydown', e => { if (e.isTrusted && TOUCH.on && /^(Key[WASDFEGP]|Arrow|Space|Enter|Shift)/.test(e.code)) setTouchMode(false); }, true);

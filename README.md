@@ -61,3 +61,9 @@ It's a static site with no build step. In the repo's **Settings → Pages**, cho
 - `game.js` – game logic, HUD and the 2D fallback view. Tuning values live in the `T` object at the top.
 - `render3d.js` – isometric 3D renderer: buildings, huts, crops, villagers and bulls.
 - `touch.js` – on-screen joystick and buttons for phones.
+
+## Game controllers
+
+Connect a controller and press any button: Xbox, PlayStation, Nintendo Switch, 8BitDo and other USB pads, and clip-on phone
+controllers all work, with the right button names on screen. Select (or F2) lists the controls and sets up a controller whose
+buttons come out mixed up. Keyboard and touch still work, and the game pauses if a controller drops out. `pad.js` reads the controllers. Two players can share a screen with one controller each.

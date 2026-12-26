@@ -279,7 +279,7 @@
       if (!p) { for (const k in PART) { PART[k].setMatrixAt(i, HIDE); } continue; }
       const sp = Math.hypot(p.vx, p.vy), moving = sp > 15 && p.downed <= 0;
       const swing = moving ? Math.sin(p.anim * 2.4) * Math.min(1, sp / 120) * 0.9 : 0;
-      const cheering = !moving && p.downed <= 0 && S.phase === 'fight' && p.home.type === 'watch' && !p.human;
+      const cheering = !moving && p.downed <= 0 && S.phase === 'fight' && p.home.type === 'watch' && !p.human && !p.bot;
       const hop = cheering ? Math.max(0, Math.sin(p.cheer)) * 4 : moving ? Math.abs(Math.sin(p.anim * 2.4)) * 2 : 0;
       const k = 1.12 * p.chunk;
       if (p.downed > 0) {
@@ -452,12 +452,14 @@
       }
       if (b.stun > 0 && b.sleep <= 0) for (let i = 0; i < 3; i++) { const a = S.t * 6 + i * TAU / 3; outlinedText('*', x + Math.cos(a) * 18, y + 6 + Math.sin(a) * 5, 16, '#fff6a0'); }
       if (b.human) outlinedText('P' + (b.human.idx + 1), x, y - 16, 15, b.human.color);
+      else if (b.bot) AIP.drawTag(b.bot, x, y - 16);
     }
     for (const p of S.people) {
       if (p.downed > 0) {
         const [x, y] = P(p.x, p.y, 26); if (x < vx || x > vx + vw || y < vy || y > vy + vh) continue;
         for (let i = 0; i < 3; i++) { const a = S.t * 5 + i * TAU / 3; outlinedText('*', x + Math.cos(a) * 12, y + Math.sin(a) * 4, 12, '#fff6a0'); }
       }
+      if (p.bot) { const [x, y] = P(p.x, p.y, 64); if (x > vx - 40 && x < vx + vw + 40 && y > vy && y < vy + vh + 40) AIP.drawTag(p.bot, x, y); }
       if (p.human) { const [x, y] = P(p.x, p.y, 64); outlinedText('P' + (p.human.idx + 1), x, y, 14, p.human.color); }
       if (p.immune > 0 && Math.floor(S.t * 10) % 2) { const [x, y] = P(p.x, p.y, 18); ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 16, 0, TAU); ctx.stroke(); }
     }
@@ -477,7 +479,7 @@
         ctx.fillStyle = other.color; ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-8, -9); ctx.lineTo(-8, 9); ctx.fill(); ctx.restore();
       }
     }
-    if (TOUCH.on) { const k = 0.6; ctx.save(); ctx.translate(vx + vw - MINI_W * k - 8, vy + 62); ctx.scale(k, k); drawMinimap(pl, 0, 0); ctx.restore(); }
+    if (TOUCH.compact) { const k = 0.6; ctx.save(); ctx.translate(vx + vw - MINI_W * k - 8, vy + 62); ctx.scale(k, k); drawMinimap(pl, 0, 0); ctx.restore(); }
     else drawMinimap(pl, vx + vw - MINI_W - 12, vy + vh - MINI_H - 12);
     drawPlayerHUD(pl, vx, vy, vw, vh);
     if (pl.role === 'bull' && pl.ent.sleep > 0) { ctx.fillStyle = 'rgba(20,20,60,0.45)'; ctx.fillRect(vx, vy, vw, vh); bigText('Zzz... ' + Math.ceil(pl.ent.sleep), vx + vw / 2, vy + vh / 2, 40, '#cfd8ff'); }

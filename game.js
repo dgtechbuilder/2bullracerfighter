@@ -37,8 +37,8 @@ const angDiff = (a, b) => { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU; if
 const T = {
   matchPhases: [['fight', 20], ['stampede', 30], ['fight', 18], ['stampede', 32], ['fight', 16], ['stampede', 40]],
   bullR: 22, personR: 9,
-  bullWalk: 170, bullReturn: 240, bullCharge: 430, chargeTime: 0.7, chargeCd: 1.8,
-  windUp: 0.32, windUpPlayer: 0.15,         // a bull paws the ground before it charges, so there is always a warning
+  bullWalk: 170, bullReturn: 240, bullCharge: 460, chargeTime: 0.7, chargeCd: 1.4,
+  windUp: 0.28, windUpPlayer: 0.12,         // a bull paws the ground before it charges, so there is always a warning
   personWalk: 95, personFlee: 150, runnerSpeed: 150, runnerSprint: 215,
   staminaDrain: 0.45, staminaRegen: 0.25,
   downedNpc: 5, downedPlayer: 2.5, getUpImmune: 1.5,
@@ -47,7 +47,7 @@ const T = {
   dodgeTime: 0.24, dodgeSpeed: 560, dodgeCd: 0.65, doubleTap: 0.3,
   drowsyToSleep: 3, sleepNpc: 11, sleepPlayer: 7,
   // red cloth: thrown over a bull's head it can't see and wanders about confused
-  clothStart: 1, clothMax: 3, clothThrowDist: 230, clothFlight: 0.5, clothItemLife: 14, blindNpc: 6, blindPlayer: 5,
+  clothStart: 1, clothMax: 3, clothThrowDist: 230, clothFlight: 0.5, clothItemLife: 14, blindNpc: 3, blindPlayer: 2.5, blindGrace: 10, // after shaking one off, a bull can't be blinded again for this long
   clothOverlay: 0.2, // how much the red cloth covers a blinded bull player's screen (0.2 = 80% see-through)
   score: { hitPerson: 10, hitPlayer: 30, hitAI: 15, hitBull: 15, cornEaten: 18, bullAsleep: 130, blind: 20, survivePerSec: 1 },
 };
@@ -531,7 +531,7 @@ class Bull {
   constructor(x, y, i) {
     this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.r = T.bullR; this.i = i;
     this.angle = rand(0, TAU); this.hide = HIDES[i % HIDES.length];
-    this.blind = 0; this.blindDir = 0; this.blindT = 0; this.charge = 0; this.wind = 0; this.lunge = 0; this.lungeCd = 0; this.lungeDir = 0; this.toss = 0; this.chargeCd = rand(0, 1.5); this.stun = 0; this.sleep = 0; this.drowsy = 0; this.drowsyDecay = 0;
+    this.blind = 0; this.blindSafe = 0; this.blindDir = 0; this.blindT = 0; this.charge = 0; this.wind = 0; this.lunge = 0; this.lungeCd = 0; this.lungeDir = 0; this.toss = 0; this.chargeCd = rand(0, 1.5); this.stun = 0; this.sleep = 0; this.drowsy = 0; this.drowsyDecay = 0;
     this.human = null; this.ai = { t: 0, target: null, wander: null, circle: Math.random() < 0.5 ? 1 : -1 };
     this.name = 'Bull ' + (i + 1); this.hits = 0; this.mooT = rand(3, 10); this.anim = 0; this.hitBy = new Map();
   }
@@ -732,6 +732,7 @@ function updateBull(b, dt) {
   if (b.stun > 0) { b.vx *= 0.9; b.vy *= 0.9; b.x += b.vx * dt; b.y += b.vy * dt; resolve(b, true); return; }
 
   let desired = null, speed = T.bullWalk, accel = 3.2;
+  b.blindSafe = Math.max(0, b.blindSafe - dt);
   if (b.blind > 0) {
     b.blind -= dt;
     if (b.blind <= 0) shakeOffCloth(b);
@@ -941,7 +942,7 @@ function personAI(p, dt) {
   ai.t -= dt;
   const [nb, nd] = nearestBull(p, S.phase === 'stampede' ? 420 : 190);
   // a few brave villagers carry a red cloth for a bull that charges at them
-  if (nb && p.cloths > 0 && nb.blind <= 0 && (nb.charge > 0 || nd < 150) && nd < 200 && nd > 60 && p.throwCd <= 0) {
+  if (nb && p.cloths > 0 && nb.blind <= 0 && nb.blindSafe <= 0 && (nb.charge > 0 || nd < 150) && nd < 200 && nd > 60 && p.throwCd <= 0) {
     throwCloth(p, Math.atan2(nb.y - p.y, nb.x - p.x), nd); p.throwCd = rand(2, 4);
   }
   // brave villagers throw corn at nearby bulls
@@ -1169,7 +1170,7 @@ function blindBull(b, from, x, y) {
   Sound.tone(220, 0.3, 'sawtooth', 0.06, -120);
 }
 function shakeOffCloth(b) {
-  b.blind = 0;
+  b.blind = 0; b.blindSafe = T.blindGrace;
   // the cloth drops on the ground where anyone on the crowd's side can pick it up again
   S.clothItems.push({ x: b.x + rand(-30, 30), y: b.y + rand(-30, 30), life: T.clothItemLife, angle: rand(0, TAU) });
   dust(b.x, b.y, 6); feed(b.name + ' shook off the red cloth', '#ff8a5c');
@@ -1179,7 +1180,7 @@ function updateCloth(dt) {
     c.t += dt;
     const k = Math.min(1, c.t / c.dur);
     c.x = c.sx + (c.ex - c.sx) * k; c.y = c.sy + (c.ey - c.sy) * k; c.h = Math.sin(k * Math.PI) * 30;
-    for (const b of S.bulls) if (b.sleep <= 0 && b.blind <= 0 && dist2(c, b) < (b.r + 16) ** 2) { blindBull(b, c.from, b.x, b.y); c.done = true; break; }
+    for (const b of S.bulls) if (b.sleep <= 0 && b.blind <= 0 && b.blindSafe <= 0 && dist2(c, b) < (b.r + 16) ** 2) { blindBull(b, c.from, b.x, b.y); c.done = true; break; }
     if (!c.done && k >= 1) { c.done = true; S.clothItems.push({ x: c.ex, y: c.ey, life: T.clothItemLife, angle: c.angle }); }
   }
   S.cloths = S.cloths.filter(c => !c.done);

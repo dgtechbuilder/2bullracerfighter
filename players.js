@@ -338,7 +338,7 @@ const AIP = (() => {
           const e = b.ent; b.clothCd = (b.clothCd || 0) - dt;
           if (e.cloths > 0 && e.downed <= 0 && b.clothCd <= 0) {
             for (const bl of S.bulls) {
-              if (bl.blind > 0 || bl.sleep > 0) continue;
+              if (bl.blind > 0 || bl.blindSafe > 0 || bl.sleep > 0) continue;
               const d = Math.hypot(bl.x - e.x, bl.y - e.y);
               if (d < 210 && d > 60 && (bl.charge > 0 || bl.lunge > 0 || d < 120)) {
                 b.clothCd = rand(1.5, 3);

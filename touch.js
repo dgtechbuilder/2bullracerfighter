@@ -70,6 +70,8 @@
   }
   holdButton(act, () => { TOUCH.act = true; TOUCH.actEdge = true; }, () => { TOUCH.act = false; });
   holdButton(run, () => { TOUCH.sprint = true; }, () => { TOUCH.sprint = false; });
+  const clothBtn = document.getElementById('tc-cloth');
+  if (clothBtn) holdButton(clothBtn, () => { TOUCH.clothEdge = true; }, () => {});
 
   // ---- tap buttons (feed the same one-frame `pressed` flags as the keyboard)
   function tap(id, fn) {
@@ -96,6 +98,8 @@
       if (act.textContent !== aT) act.textContent = aT;
       if (run.textContent !== rT) run.textContent = rT;
       act.classList.toggle('cool', bull && pl.ent.chargeCd > 0);
+      const cb = document.getElementById('tc-cloth');
+      if (cb) { cb.classList.toggle('hide', bull); if (!bull) { const ct = 'CLOTH ' + pl.ent.cloths; if (cb.textContent !== ct) cb.textContent = ct; } }
     }
     requestAnimationFrame(sync);
   }

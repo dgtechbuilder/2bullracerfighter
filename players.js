@@ -203,7 +203,7 @@ const AIP = (() => {
       for (const o of S.bulls) {
         if (o === e || !awake(o) || !inRect(o.x, o.y, FIELD, 80)) continue;
         const d = len(o.x - e.x, o.y - e.y);
-        const open = o.stun > 0 || (o.chargeCd > 0.4 && o.charge <= 0); // it just spent its charge
+        const open = o.stun > 0 || (o.chargeCd > 0.4 && o.charge <= 0 && !(o.wind > 0)); // it just spent its charge
         const s = (open ? 220 : 0) + (b.grudge === o ? 160 : 0) - d * 0.5 + rand(-60, 60);
         if (s > bs) { bs = s; best = o; }
       }
@@ -233,6 +233,12 @@ const AIP = (() => {
       x += -Math.sin(a) * k; y += Math.cos(a) * k;
     }
     return [x, y];
+  }
+  // Final stampede: everyone knows points only count inside the ring, so nobody stays out for long
+  function headIn(b) {
+    const e = b.ent; if (!S.ring || inRing(e, 50) || (e.downed || 0) > 0) return;
+    const a = steer(e, S.ring.x - e.x, S.ring.y - e.y, b.role === 'bull', 40); if (a === null || a === undefined) return;
+    b.input.x = Math.cos(a); b.input.y = Math.sin(a); b.input.sprint = true; b.input.actPressed = false;
   }
   function playBull(b, dt) {
     const e = b.ent, inp = b.input;
@@ -326,12 +332,13 @@ const AIP = (() => {
       }
       for (const b of bots) {
         b.talkT -= dt; b.bubbleT -= dt;
-        if (b.role === 'bull') { playBull(b, dt); if (b.input.actPressed && b.ent.chargeCd <= 0 && b.ent.charge <= 0) startCharge(b.ent); }
-        else { playRunner(b, dt); if (b.input.actPressed && b.ent.corn > 0) throwCorn(b.ent, b.ent.angle); }
+        if (b.role === 'bull') { playBull(b, dt); headIn(b); if (b.input.actPressed && b.ent.chargeCd <= 0 && b.ent.charge <= 0) startCharge(b.ent); }
+        else { playRunner(b, dt); headIn(b); if (b.input.actPressed && b.ent.corn > 0) throwCorn(b.ent, b.ent.angle); }
       }
     },
     // personal points for the final table, plus the talk that goes with big moments
     credit(ent, n, what, other) {
+      if (other && !inRing(other)) return; // nothing counts outside the closing ring
       const who = ent && (ent.human || ent.bot); if (who) who.pts = (who.pts || 0) + n;
       const a = ent && ent.bot, v = other && other.bot;
       if (what === 'flat') {

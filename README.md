@@ -26,6 +26,11 @@ Bull fight (≈20s) → Stampede (≈30s), three times, with a longer final stam
 - **Bull fight:** bulls return to the field and lock horns. The wall round the field is
   broken into short rail sections with wide gaps, so everyone can cut straight across.
 - **Stampede:** bulls chase the crowd anywhere on the map.
+- **Final stampede:** a ring closes on the football field, and points only count inside it, for both teams.
+
+A bull paws the ground and lights up its lane before it charges, so there is always a moment to dodge.
+A team 60 or more points behind gets help until it closes the gap: bulls recharge faster, or corn
+sacks refill faster. The score bar shows it. `R` on the end screen starts a rematch straight away.
 
 ## Controls
 

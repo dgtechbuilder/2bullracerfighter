@@ -45,8 +45,37 @@ const T = {
   hornReach: 34, hornArc: 1.25, lungeRange: 85, lungeArc: 1.2, lungeTime: 0.26, lungeSpeed: 420, lungeCd: 1.0,
   dodgeTime: 0.24, dodgeSpeed: 560, dodgeCd: 0.65, doubleTap: 0.3,
   drowsyToSleep: 3, sleepNpc: 11, sleepPlayer: 7,
-  score: { hitPerson: 10, hitPlayer: 30, hitAI: 15, hitBull: 15, cornEaten: 10, bullAsleep: 60, survivePerSec: 1 },
+  score: { hitPerson: 10, hitPlayer: 30, hitAI: 15, hitBull: 15, cornEaten: 18, bullAsleep: 130, survivePerSec: 1 },
 };
+
+// ---------------------------------------------------------------- closing dust and catch-up help
+// Final stampede: a wall of dust closes in on the football field in four steps. The next ring is always shown first.
+// In the dust everyone is slower and villagers earn nothing for surviving, so both sides are pushed together.
+const ZONE = { x: 2400, y: 1575, r: Infinity, next: 0, step: -1 };
+const ZONE_STEPS = [[4, 1900], [12, 1400], [20, 1000], [28, 720]]; // seconds into the final stampede, radius
+const ZONE_START = 2900, ZONE_CLOSE = 5, DUST_SLOW = 0.62;
+const OVER_WAIT = 0.5; // seconds before the result screen takes a button, so a held key does not skip it
+const outsideZone = (x, y, edge) => ZONE.r === Infinity ? 0 : Math.hypot(x - ZONE.x, y - ZONE.y) + edge - ZONE.r;
+function updateZone() {
+  const last = S.phaseIdx === T.matchPhases.length - 1;
+  if (!last) { ZONE.r = Infinity; ZONE.step = -1; return; }
+  const t = T.matchPhases[S.phaseIdx][1] - S.phaseT;
+  let r = ZONE_START, step = -1;
+  ZONE_STEPS.forEach(([at, to], i) => { if (t >= at) { const from = i ? ZONE_STEPS[i - 1][1] : ZONE_START; r = from + (to - from) * clamp((t - at) / ZONE_CLOSE, 0, 1); step = i; } });
+  ZONE.r = r;
+  const next = ZONE_STEPS.find(([at]) => t < at + ZONE_CLOSE); ZONE.next = next ? next[1] : 0;
+  if (step !== ZONE.step) { ZONE.step = step; if (step >= 0) { feed(step === 3 ? 'The dust is at the field. Nowhere left to hide!' : 'The dust is closing in. Head for the football field!', '#ffcf9a'); Sound.whistle(); } }
+}
+// The side that is behind gets help that grows with the gap and fades as it catches up. It is shown at the top of the screen.
+// Bulls charge again sooner. For the crowd, sacks hold more corn and, when far behind, each corn counts double.
+function updateHelp(dt) {
+  const a = S.score.bulls, b = S.score.crowd, gap = Math.abs(a - b), k = S.t < 25 ? 0 : clamp((gap - 60) / 200, 0, 1);
+  S.help.team = a < b ? 'bulls' : 'crowd';
+  S.help.k += clamp(k - S.help.k, -dt * 0.5, dt * 0.25);
+  if (S.help.k > 0.3 && !S.help.told) { S.help.told = true; feed(S.help.team === 'bulls' ? 'The bulls are fired up: faster charges!' : 'The crowd digs deep: fuller corn sacks!', '#7ff0a0'); }
+  if (S.help.k < 0.05) S.help.told = false;
+}
+const helpFor = team => S.help.team === team ? S.help.k : 0;
 
 // ---------------------------------------------------------------- input
 const keys = {};
@@ -518,7 +547,7 @@ const S = {
   roles: ['bull', null], // P1 role, P2 role (null = not joined)
   t: 0, phaseIdx: 0, phaseT: 0, phase: 'fight',
   bulls: [], people: [], corns: [], piles: [], parts: [], floaters: [], feed: [],
-  score: { bulls: 0, crowd: 0 }, players: [], banner: null, shake: 0,
+  score: { bulls: 0, crowd: 0 }, help: { team: 'bulls', k: 0, told: false }, players: [], banner: null, shake: 0,
   stats: { peopleHit: 0, bullClashes: 0, bullsSlept: 0, cornThrown: 0 },
 };
 
@@ -526,7 +555,8 @@ function startMatch() {
   genWorld();
   if (R3) renderBackground(0.75, false); else renderBackground();
   S.t = 0; S.phaseIdx = 0; S.phase = T.matchPhases[0][0]; S.phaseT = T.matchPhases[0][1];
-  S.bulls = []; S.people = []; S.corns = []; S.piles = []; S.parts = []; S.floaters = []; S.feed = []; S.fx = []; S.sparks = []; S.hitStop = 0;
+  S.bulls = []; S.people = []; S.corns = []; S.piles = []; S.parts = []; S.floaters = []; S.feed = []; S.fx = []; S.sparks = []; S.hitStop = 0; S.banner = null; S.shake = 0;
+  S.help = { team: 'bulls', k: 0, told: false }; ZONE.r = Infinity; ZONE.step = -1; Feel.kx = Feel.ky = 0;
   S.score = { bulls: 0, crowd: 0 }; S.stats = { peopleHit: 0, bullClashes: 0, bullsSlept: 0, cornThrown: 0 };
   for (let i = 0; i < 5; i++) S.bulls.push(new Bull(FIELD.x + 250 + (i % 3) * 400 + rand(-40, 40), FIELD.y + 250 + Math.floor(i / 3) * 350 + rand(-40, 40), i));
   // crowd: watchers, farmers, townsfolk, villagers
@@ -581,7 +611,7 @@ function update(dt) {
     else S.menu = { screen: 'main', sel: 1 };
   } else if (S.paused) updatePauseMenu();
   if (S.paused) return;
-  updateFx(dt);
+  updateFx(dt); Feel.update(dt);
   if (S.hitStop > 0) { S.hitStop -= dt; return; } // a tiny freeze-frame sells a big hit
 
   S.t += dt; S.phaseT -= dt;
@@ -591,10 +621,11 @@ function update(dt) {
     S.phase = T.matchPhases[S.phaseIdx][0]; S.phaseT = T.matchPhases[S.phaseIdx][1];
     Sound.whistle();
     const last = S.phaseIdx === T.matchPhases.length - 1;
-    if (S.phase === 'stampede') { announce(last ? 'FINAL STAMPEDE!' : 'STAMPEDE!', 'The bulls break loose! Run, dodge, throw corn!'); Sound.moo(); S.shake = 0.6; }
+    if (S.phase === 'stampede') { announce(last ? 'FINAL STAMPEDE!' : 'STAMPEDE!', last ? 'Dust is closing in. Get to the football field!' : 'The bulls break loose! Run, dodge, throw corn!'); Sound.moo(); S.shake = 0.6; }
     else announce('BULL FIGHT!', 'Bulls return to the field. Crowd: back to the stands');
   }
 
+  updateZone(); updateHelp(dt);
   for (const pl of S.players) updatePlayer(pl, dt);
   AIP.update(dt);
   for (const b of S.bulls) updateBull(b, dt);
@@ -604,7 +635,7 @@ function update(dt) {
   updateCorn(dt);
   for (const s of sacks) if (s.t > 0) s.t -= dt;
 
-  if (S.phase === 'stampede') for (const pl of S.players) if (pl.role === 'runner' && pl.ent.downed <= 0) { pl.survive = (pl.survive || 0) + dt; if (pl.survive >= 1) { pl.survive -= 1; addScore('crowd', T.score.survivePerSec); pl.pts = (pl.pts || 0) + T.score.survivePerSec; } }
+  if (S.phase === 'stampede') for (const pl of S.players) if (pl.role === 'runner' && pl.ent.downed <= 0 && outsideZone(pl.ent.x, pl.ent.y, 0) <= 0) { pl.survive = (pl.survive || 0) + dt; if (pl.survive >= 1) { pl.survive -= 1; addScore('crowd', T.score.survivePerSec); pl.pts = (pl.pts || 0) + T.score.survivePerSec; } }
 
   for (const p of S.parts) { p.t -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.92; p.vy *= 0.92; }
   S.parts = S.parts.filter(p => p.t > 0);
@@ -664,7 +695,7 @@ function steer(e, dx, dy, isBull, probe) {
 
 function moveEntity(e, desiredAngle, speed, accel, dt, isBull) {
   if (e.steerHold > 0 && (e.steerHold -= dt) <= 0) e.steerSide = 0;
-  const slow = slowAt(e.x, e.y, isBull);
+  const slow = slowAt(e.x, e.y, isBull) * (outsideZone(e.x, e.y, 0) > 0 ? DUST_SLOW : 1);
   const tx = desiredAngle === null ? 0 : Math.cos(desiredAngle) * speed * slow;
   const ty = desiredAngle === null ? 0 : Math.sin(desiredAngle) * speed * slow;
   const k = Math.min(1, accel * dt);
@@ -674,7 +705,7 @@ function moveEntity(e, desiredAngle, speed, accel, dt, isBull) {
 }
 
 function updateBull(b, dt) {
-  b.chargeCd = Math.max(0, b.chargeCd - dt);
+  b.chargeCd = Math.max(0, b.chargeCd - dt * (b.charge > 0 ? 1 : 1 + 0.7 * helpFor('bulls')));
   b.lungeCd = Math.max(0, b.lungeCd - dt); b.toss = Math.max(0, b.toss - dt);
   b.stun = Math.max(0, b.stun - dt);
   for (const [k, v] of b.hitBy) { if (v - dt <= 0) b.hitBy.delete(k); else b.hitBy.set(k, v - dt); }
@@ -825,7 +856,7 @@ function updatePerson(p, dt) {
   // sacks
   for (const s of sacks) if (s.t <= 0 && (p.human || p.bot || (p.brave && p.corn === 0)) && dist2(p, s) < 26 * 26) {
     const max = p.human || p.bot ? T.cornMax : 2;
-    if (p.corn < max) { p.corn = Math.min(max, p.corn + 3); s.t = 15; if (p.human) { Sound.pickup(); floater(s.x, s.y - 10, 'CORN +3', '#ffe14d'); } }
+    if (p.corn < max) { const n = helpFor('crowd') > 0.3 ? 5 : 3, had = p.corn; p.corn = Math.min(max, p.corn + n); s.t = 15 - 6 * helpFor('crowd'); if (p.human) { Sound.pickup(); floater(s.x, s.y - 10, 'CORN +' + (p.corn - had), '#ffe14d'); } }
   }
   p.dodgeCd = Math.max(0, (p.dodgeCd || 0) - dt);
   if (p.dodge > 0) { // mid dive-roll: keep the burst of speed, ignore steering
@@ -957,6 +988,7 @@ function bullCollisions() {
       p.z = 0; p.vz = b.charge > 0 ? 330 : attacking ? 270 : 190; p.spin = rand(8, 14) * (Math.random() < 0.5 ? -1 : 1);
       b.toss = 0.35;
       hitFx('person', p.x, p.y, b.charge > 0 || p.human);
+      if (b.human || p.human) Feel.kick(nx, ny, b.charge > 0 ? 26 : 14);
       p.downed = p.human || p.bot ? T.downedPlayer : T.downedNpc;
       S.stats.peopleHit++; b.hits++;
       { const n = p.human ? T.score.hitPlayer : p.bot ? T.score.hitAI : T.score.hitPerson; addScore('bulls', n, p.x, p.y - 16); AIP.credit(b, n, 'flat', p); }
@@ -974,7 +1006,7 @@ function hitFx(kind, x, y, big) {
   const bull = kind === 'bull';
   S.fx.push({ type: 'ring', x, y, t: 0, max: bull ? 0.55 : 0.4, r0: 8, r1: bull ? 120 : big ? 80 : 60, color: bull ? '#fff1b0' : '#ffffff' });
   if (bull) S.fx.push({ type: 'ring', x, y, t: -0.08, max: 0.5, r0: 6, r1: 80, color: '#ff8a3c' });
-  S.fx.push({ type: 'flash', x, y, t: 0, max: 0.18, r: bull ? 60 : 38 });
+  if (Feel.level) S.fx.push({ type: 'flash', x, y, t: 0, max: 0.18, r: Feel.flash(bull ? 60 : 38) });
   S.fx.push({ type: 'pop', x, y, t: 0, max: 0.9, text: pick(bull ? POW_BULL : POW_PERSON), color: bull ? '#ffd23f' : pick(['#ff5a3c', '#ffe14d', '#ffffff', '#ff8ad8']), rot: rand(-0.3, 0.3), big: bull || big });
   const n = bull ? 26 : big ? 16 : 10;
   for (let i = 0; i < n; i++) {
@@ -989,6 +1021,24 @@ function updateFx(dt) {
   S.fx = S.fx.filter(f => f.t < f.max);
   for (const p of S.sparks) { p.t -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vz -= 700 * dt; p.vx *= 0.96; p.vy *= 0.96; if (p.z < 0) { p.z = 0; p.vz *= -0.4; } }
   S.sparks = S.sparks.filter(p => p.t > 0);
+}
+// the dust wall for one view: a thick band at the edge, and a dashed line where it will stop next
+function drawZone(P) {
+  if (ZONE.r === Infinity) return;
+  const ring = (r, dash, width, color) => {
+    ctx.setLineDash(dash); ctx.lineWidth = width; ctx.strokeStyle = color; ctx.beginPath();
+    let pen = false;
+    for (let i = 0; i <= 120; i++) {
+      const a = i / 120 * TAU, x = ZONE.x + Math.cos(a) * r, y = ZONE.y + Math.sin(a) * r;
+      if (x < 0 || y < 0 || x > WW || y > WH) { pen = false; continue; }
+      const q = P(x, y, 0); pen ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); pen = true;
+    }
+    ctx.stroke();
+  };
+  ctx.save(); ctx.lineCap = 'round';
+  ring(ZONE.r + 34, [], 46, 'rgba(214,160,92,0.28)'); ring(ZONE.r + 14, [], 22, 'rgba(226,176,110,0.42)'); ring(ZONE.r, [], 5, 'rgba(255,226,170,0.95)');
+  if (ZONE.next && ZONE.next < ZONE.r - 4) ring(ZONE.next, [16, 14], 4, 'rgba(255,255,255,0.7)');
+  ctx.restore();
 }
 // draws rings / flashes / POW text for one view; P(x, y, h) projects world to screen
 function drawHitFx(P, flat) {
@@ -1034,7 +1084,7 @@ function throwCorn(p, angle, dist = T.cornThrowDist) {
   if (p.human) Sound.tone(500, 0.08, 'triangle', 0.06, 200);
 }
 function feedBull(b, x, y, from) {
-  b.drowsy++; b.drowsyDecay = 0;
+  b.drowsy += helpFor('crowd') > 0.7 ? 2 : 1; b.drowsyDecay = 0;
   addScore('crowd', T.score.cornEaten, x, y - 14); AIP.credit(from, T.score.cornEaten, 'corn', b);
   Sound.crunch();
   for (let i = 0; i < 6; i++) S.parts.push({ x, y, vx: rand(-50, 50), vy: rand(-50, 50), t: 0.5, max: 0.5, r: 3, c: 'rgba(240,200,60,' });
@@ -1073,7 +1123,9 @@ function updateMenus() {
     if (pressed['Space'] || (p0 && (p0.startPressed || p0.okPressed)) || (p1 && p1.startPressed)) startMatch();
   } else if (S.mode === 'over') {
     S.overT += 1 / 60;
-    if (S.overT > 1 && (pressed['Space'] || pressed['Enter'] || [p0, p1].some(p => p && (p.startPressed || p.okPressed)))) { S.mode = 'title'; }
+    if (S.overT <= OVER_WAIT) return;
+    if (pressed['Space'] || pressed['Enter'] || [p0, p1].some(p => p && (p.startPressed || p.okPressed))) startMatch(); // straight back in, same sides
+    else if (pressed['Escape'] || pressed['KeyM'] || [p0, p1].some(p => p && p.backPressed)) S.mode = 'title';
   }
 }
 function endMatch() {
@@ -1106,7 +1158,8 @@ function drawPausedOverlay() { if (S.paused) drawPauseMenu(); }
 function drawView(pl, vx, vy, vw, vh, cam) {
   const zoom = clamp(Math.min(vw / (S.players.length > 1 ? 760 : 1000), vh / 620), 0.6, 1.5);
   let cx = clamp(cam.x, vw / zoom / 2, WW - vw / zoom / 2), cy = clamp(cam.y, vh / zoom / 2, WH - vh / zoom / 2);
-  if (S.shake > 0) { cx += rand(-1, 1) * S.shake * 14; cy += rand(-1, 1) * S.shake * 14; }
+  if (S.shake > 0) { cx += rand(-1, 1) * Feel.shake(S.shake) * 14; cy += rand(-1, 1) * Feel.shake(S.shake) * 14; }
+  cx += Feel.kx; cy += Feel.ky;
   const left = cx - vw / zoom / 2, top = cy - vh / zoom / 2, right = left + vw / zoom, bottom = top + vh / zoom;
   const vis = (x, y, m = 80) => x > left - m && x < right + m && y > top - m && y < bottom + m;
 
@@ -1143,6 +1196,7 @@ function drawView(pl, vx, vy, vw, vh, cam) {
   }
   for (const b of AIP.bots) if (vis(b.ent.x, b.ent.y)) AIP.drawTag(b, b.ent.x, b.ent.y - (b.role === 'bull' ? 54 : 26));
   for (const f of S.floaters) if (vis(f.x, f.y)) { ctx.globalAlpha = Math.min(1, f.t * 2); outlinedText(f.txt, f.x, f.y, 18, f.color); ctx.globalAlpha = 1; }
+  drawZone((x, y) => [x, y]);
   drawHitFx((x, y) => [x, y], true);
   ctx.restore();
 
@@ -1287,6 +1341,12 @@ function drawMinimap(pl, x, y) {
   ctx.globalAlpha = 0.9; ctx.drawImage(mini, x, y); ctx.globalAlpha = 1;
   ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 2; ctx.strokeRect(x, y, MINI_W, MINI_H);
   const sx = MINI_W / WW, sy = MINI_H / WH;
+  if (ZONE.r !== Infinity) { // where the dust is, and where it stops next
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y, MINI_W, MINI_H); ctx.clip();
+    ctx.fillStyle = 'rgba(226,170,96,0.5)'; ctx.beginPath(); ctx.rect(x, y, MINI_W, MINI_H); ctx.ellipse(x + ZONE.x * sx, y + ZONE.y * sy, ZONE.r * sx, ZONE.r * sy, 0, 0, TAU, true); ctx.fill('evenodd');
+    if (ZONE.next) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(x + ZONE.x * sx, y + ZONE.y * sy, ZONE.next * sx, ZONE.next * sy, 0, 0, TAU); ctx.stroke(); }
+    ctx.restore();
+  }
   ctx.fillStyle = 'rgba(255,255,255,0.7)';
   for (const p of S.people) if (!p.human && p.downed <= 0) ctx.fillRect(x + p.x * sx - 0.75, y + p.y * sy - 0.75, 1.5, 1.5);
   for (const b of S.bulls) { ctx.fillStyle = b.sleep > 0 ? '#8fa0ff' : '#ff4b2b'; ctx.beginPath(); ctx.arc(x + b.x * sx, y + b.y * sy, 3, 0, TAU); ctx.fill(); }
@@ -1348,6 +1408,7 @@ function drawHUD() {
   const fs = tc ? 15 : 20;
   smallText('BULLS ' + S.score.bulls, x + 14, y + (tc ? 26 : 29), fs, '#ff5a3c', 'left');
   smallText(S.score.crowd + ' CROWD', x + w - 14, y + (tc ? 26 : 29), fs, '#ffe14d', 'right');
+  if (S.help.k > 0.3) { const l = S.help.team === 'bulls'; smallText(l ? '▲ FIRED UP' : 'DIGGING DEEP ▲', l ? x + 14 : x + w - 14, y + (tc ? 42 : 48), tc ? 9 : 11, '#7ff0a0', l ? 'left' : 'right'); }
   // feed (on phones it hides while the banner is up, so they never overlap)
   let fy = tc ? 140 : 84;
   if (!(tc && S.banner)) for (const f of S.feed.slice(0, tc ? 3 : 5)) { ctx.globalAlpha = Math.min(1, f.t); outlinedText(f.msg, VW / 2, fy, tc ? 13 : 15, f.color); fy += tc ? 19 : 22; }
@@ -1431,6 +1492,12 @@ function drawTitle() {
   smallText('Bulls score for every person and bull they hit. The crowd scores by surviving stampedes and feeding bulls corn: 3 corn and a bull falls asleep.', VW / 2, VH - 22, 13, 'rgba(255,255,255,0.75)');
 }
 
+// how near the losing side came: their points against the winners' points
+function drawClose(y, w) {
+  const a = S.score.bulls, b = S.score.crowd, hi = Math.max(a, b), lo = Math.min(a, b);
+  if (!hi || hi === lo) return;
+  Feel.bar(ctx, { x: VW / 2 - w / 2, y, w, h: 12, value: lo / hi, color: a < b ? '#ff5a3c' : '#ffe14d', label: (a < b ? 'The bulls' : 'The crowd') + ' came within ' + (hi - lo) + ' points', size: 13 });
+}
 function drawOver() {
   ctx.fillStyle = 'rgba(10,6,3,0.72)'; ctx.fillRect(0, 0, VW, VH);
   const bw = S.score.bulls > S.score.crowd, tie = S.score.bulls === S.score.crowd;
@@ -1438,19 +1505,20 @@ function drawOver() {
     const y0 = VH * (VH < 420 ? 0.1 : 0.2);
     bigText(tie ? 'A DRAW!' : bw ? 'THE BULLS WIN!' : 'THE CROWD WINS!', VW / 2, y0, Math.min(72, VW / 9, VH / 6), tie ? '#fff' : bw ? '#ff5a3c' : '#ffe14d');
     outlinedText(bw ? 'Total chaos in the village.' : tie ? 'Nobody is quite sure what happened.' : 'Every bull is snoring in the maize.', VW / 2, y0 + 38, Math.min(18, VW / 22), '#fff');
-    smallText('Bulls ' + S.score.bulls + '   ·   Crowd ' + S.score.crowd, VW / 2, y0 + 78, 22, '#fff');
-    smallText('People flattened ' + S.stats.peopleHit + '  ·  Bull clashes ' + S.stats.bullClashes, VW / 2, y0 + 110, 14, '#ddd');
-    smallText('Bulls put to sleep ' + S.stats.bullsSlept + '  ·  Corn thrown ' + S.stats.cornThrown, VW / 2, y0 + 132, 14, '#ddd');
+    smallText('Bulls ' + S.score.bulls + '   ·   Crowd ' + S.score.crowd, VW / 2, y0 + 68, 22, '#fff');
+    drawClose(y0 + 86, Math.min(300, VW - 60));
+    smallText('Flattened ' + S.stats.peopleHit + '  ·  Clashes ' + S.stats.bullClashes + '  ·  Asleep ' + S.stats.bullsSlept + '  ·  Corn ' + S.stats.cornThrown, VW / 2, y0 + 130, 12, '#ddd');
     AIP.drawTable(y0 + (VH < 420 ? 140 : 148), true);
-    if (S.overT > 1 && !TOUCH.on) smallText('Press ' + (usesPad(0) ? Pad.okName() : 'SPACE') + ' for the menu', VW / 2, VH - 14, 14, '#ffcf9a');
+    if (S.overT > OVER_WAIT && !TOUCH.on) smallText((usesPad(0) ? Pad.okName() : 'SPACE') + ' rematch  ·  ' + (usesPad(0) ? Pad.backName() : 'ESC') + ' menu', VW / 2, VH - 14, 14, '#ffcf9a');
     return;
   }
   bigText(tie ? 'A DRAW!' : bw ? 'THE BULLS WIN!' : 'THE CROWD WINS!', VW / 2, VH * 0.3, Math.min(72, VW / 10), tie ? '#fff' : bw ? '#ff5a3c' : '#ffe14d');
   outlinedText(bw ? 'Total chaos in the village.' : tie ? 'Nobody is quite sure what happened.' : 'Every bull is snoring in the maize.', VW / 2, VH * 0.3 + 54, 20, '#fff');
   smallText('Bulls ' + S.score.bulls + '   ·   Crowd ' + S.score.crowd, VW / 2, VH * 0.48, 26, '#fff');
-  smallText('People flattened ' + S.stats.peopleHit + '  ·  Bull clashes ' + S.stats.bullClashes + '  ·  Bulls put to sleep ' + S.stats.bullsSlept + '  ·  Corn thrown ' + S.stats.cornThrown, VW / 2, VH * 0.48 + 40, 16, '#ddd');
-  AIP.drawTable(VH * 0.48 + 66, false);
-  if (S.overT > 1) smallText('Press ' + (usesPad(0) ? Pad.okName() : 'SPACE') + ' to return to the menu', VW / 2, Math.min(VH - 24, VH * 0.48 + 220), 18, '#ffcf9a');
+  smallText('People flattened ' + S.stats.peopleHit + '  ·  Bull clashes ' + S.stats.bullClashes + '  ·  Bulls put to sleep ' + S.stats.bullsSlept + '  ·  Corn thrown ' + S.stats.cornThrown, VW / 2, VH * 0.48 + 82, 16, '#ddd');
+  drawClose(VH * 0.48 + 24, 380);
+  AIP.drawTable(VH * 0.48 + 104, false);
+  if (S.overT > OVER_WAIT) smallText((usesPad(0) ? Pad.okName() : 'SPACE') + ' for a rematch   ·   ' + (usesPad(0) ? Pad.backName() : 'ESC') + ' for the menu', VW / 2, Math.min(VH - 20, VH * 0.48 + 256), 18, '#ffcf9a');
 }
 
 // ---------------------------------------------------------------- pause menu + key rebinding
@@ -1504,6 +1572,7 @@ const PAUSE_ITEMS = [
   ['Resume', () => closePause()],
   ['Controls', () => { S.menu = { screen: 'controls', sel: 0, player: 0 }; }],
   [() => AIP.label, () => { AIP.cycle(); feed('Applies from the next match', '#ffe14d'); }],
+  [() => Feel.label, () => { Feel.cycle(); }],
   ['Restart match', () => { closePause(); startMatch(); }],
   ['Exit to main menu', () => { closePause(); S.mode = 'title'; }],
 ];

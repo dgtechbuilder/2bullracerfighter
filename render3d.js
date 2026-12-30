@@ -408,7 +408,8 @@
       const cam = pl ? pl.cam : { x: FIELD.x + FIELD.w / 2, y: FIELD.y + FIELD.h / 2 };
       const zoom = clamp(Math.min(vw / (n > 1 ? 600 : 820), vh / 560), 0.55, 1.9);
       let cx = clamp(cam.x, 150, WW - 150), cz = clamp(cam.y, 150, WH - 150);
-      if (S.shake > 0) { cx += rand(-1, 1) * S.shake * 14; cz += rand(-1, 1) * S.shake * 14; }
+      if (S.shake > 0) { cx += rand(-1, 1) * Feel.shake(S.shake) * 14; cz += rand(-1, 1) * Feel.shake(S.shake) * 14; }
+      cx += Feel.kx; cz += Feel.ky;
       const hw = vw / zoom / 2, hh = vh / zoom / 2;
       camera.left = -hw; camera.right = hw; camera.top = hh; camera.bottom = -hh;
       camera.position.set(cx + ISO.x * CAM_DIST, 10 + ISO.y * CAM_DIST, cz + ISO.z * CAM_DIST);
@@ -463,6 +464,7 @@
       if (p.human) { const [x, y] = P(p.x, p.y, 64); outlinedText('P' + (p.human.idx + 1), x, y, 14, p.human.color); }
       if (p.immune > 0 && Math.floor(S.t * 10) % 2) { const [x, y] = P(p.x, p.y, 18); ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 16, 0, TAU); ctx.stroke(); }
     }
+    drawZone(P);
     drawHitFx(P, false);
     for (const f of S.floaters) { const [x, y] = P(f.x, f.y, 50 + (1.2 - f.t) * 30); ctx.globalAlpha = Math.min(1, f.t * 2); outlinedText(f.txt, x, y, 18, f.color); ctx.globalAlpha = 1; }
     ctx.restore();

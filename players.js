@@ -88,6 +88,7 @@ const AIP = (() => {
         if (d < 330 && off < 0.35) s -= fear * 0.9;
       }
       if (x < 60 || y < 60 || x > WW - 60 || y > WH - 60) s -= 1.5;
+      const out = outsideZone(x, y, 60); if (out > 0) s -= 1.2 + Math.min(2, out / 150); // stay out of the dust
       if (s > bs) { bs = s; best = a; }
     }
     return best;
@@ -98,6 +99,7 @@ const AIP = (() => {
       if (s.t > 0) continue;
       let d = len(s.x - p.x, s.y - p.y);
       for (const bl of S.bulls) if (awake(bl) && len(bl.x - s.x, bl.y - s.y) < 220) d += 500;
+      if (outsideZone(s.x, s.y, 0) > 0) d += 1500;
       if (d < bd) { bd = d; best = s; }
     }
     return best;
@@ -168,7 +170,7 @@ const AIP = (() => {
     b.planT -= dt;
     const pl = b.plan;
     if (!pl || b.planT <= 0 || (pl.kind === 'bull' && (!awake(pl.bl) || p.corn === 0)) || (pl.kind === 'sack' && (!pl.s || pl.s.t > 0))) b.plan = runnerPlan(b);
-    let gx = p.x, gy = p.y, pull = 0.4;
+    let gx = p.x, gy = p.y, pull = 0.4; const lost = outsideZone(p.x, p.y, 40) > 0;
     const scared = near && nd < (S.phase === 'stampede' ? 270 : 170);
     if (b.plan.kind === 'sack' && b.plan.s) { gx = b.plan.s.x; gy = b.plan.s.y; pull = 1.5; }
     else if (b.plan.kind === 'bull') {
@@ -180,6 +182,7 @@ const AIP = (() => {
         if (td > 205 && td < 290) { b.aimAt = Math.atan2(ty - p.y, tx - p.x) + gauss() * b.aim * 1.6; b.wait = rand(0.05, 0.14); }
       }
     }
+    if (lost) { gx = ZONE.x; gy = ZONE.y; pull = 1.8; b.pause = 0; }
     b.think -= dt;
     if (b.think <= 0) {
       b.think = rand(0.09, 0.17);
@@ -217,6 +220,7 @@ const AIP = (() => {
       const dx = p.x - e.x, dy = p.y - e.y, d = len(dx, dy);
       if (d > 900) continue;
       let s = (played(p) ? 90 + 70 * b.p.greed : 40) + (b.grudge === p ? 150 : 0) - d * 0.35 + rand(-40, 40);
+      if (outsideZone(p.x, p.y, 0) > 0) s -= 140; // not worth going into the dust for
       // a line of people is worth more than one person: count who else stands behind them
       if (d < 500) for (const q of S.people) if (q !== p && up(q)) {
         const k = ((q.x - e.x) * dx + (q.y - e.y) * dy) / (d * d);
@@ -263,6 +267,7 @@ const AIP = (() => {
       if (!b.roam || dist2(e, b.roam) < 90 * 90 || (b.roamT -= dt) < 0) { const q = pick(S.people); b.roam = { x: q.x, y: q.y }; b.roamT = 8; }
       gx = b.roam.x; gy = b.roam.y;
     }
+    if (outsideZone(e.x, e.y, 0) > 0 && !(t && len(t.x - e.x, t.y - e.y) < 260)) { gx = ZONE.x; gy = ZONE.y; t = null; }
     const d = len(gx - e.x, gy - e.y) || 1;
     if (t && e.chargeCd <= 0) {
       const a = Math.atan2(gy - e.y, gx - e.x), ready = d < 290 && d > 60 && Math.abs(angDiff(e.angle, a)) < 0.28 &&

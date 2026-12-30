@@ -14,7 +14,7 @@ top-down 2D view.
 | Team | How you score |
 | --- | --- |
 | **Bulls** | Ram other bulls (+15), flatten villagers (+10), flatten a human villager (+30). Chaos wins. |
-| **Crowd** | Survive stampedes (+1/s), feed a bull corn (+18), put a bull to sleep with 3 corn (+130). |
+| **Crowd** | Survive stampedes (+1/s), feed a bull corn (+18), put a bull to sleep with 3 corn (+130), blind a bull with a red cloth (+20). |
 
 Each player picks a side on the title screen. Both on the same side is co-op; opposite
 sides is versus. Highest team score when the match ends wins.
@@ -40,6 +40,7 @@ Bull fight (≈20s) → Stampede (≈30s), three times, with a longer final stam
 | --- | --- | --- |
 | Move | WASD | Arrow keys |
 | Charge (bull) / throw corn (villager) | F | Enter |
+| Throw red cloth (villager) | Q or R | ' or Num1 |
 | Trot (bull) / sprint (villager) | Left Shift | Right Shift |
 
 Gamepads work too (stick to move, A to act, B/RT to sprint, Start to begin).
@@ -56,6 +57,7 @@ restart the match, or exit to the main menu.
 - Some farm plots are fenced with two gates. Fences stop bulls but not people. Narrow alleys in town are too tight for a bull.
 - Tree canopies hide you on screen, not from the bulls.
 - Grab glowing corn sacks to refill (max 6).
+- Red cloth: throw it over a bull's head and it stumbles about blind for a few seconds. You start with one and sacks give more (max 3). A bull player who is blinded sees a red cloth over their screen; tune its strength with `T.clothOverlay` (0.2 = 80% see-through).
 
 ## Hosting on GitHub Pages
 

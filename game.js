@@ -46,7 +46,10 @@ const T = {
   hornReach: 34, hornArc: 1.25, lungeRange: 85, lungeArc: 1.2, lungeTime: 0.26, lungeSpeed: 420, lungeCd: 1.0,
   dodgeTime: 0.24, dodgeSpeed: 560, dodgeCd: 0.65, doubleTap: 0.3,
   drowsyToSleep: 3, sleepNpc: 11, sleepPlayer: 7,
-  score: { hitPerson: 10, hitPlayer: 30, hitAI: 15, hitBull: 15, cornEaten: 18, bullAsleep: 130, survivePerSec: 1 },
+  // red cloth: thrown over a bull's head it can't see and wanders about confused
+  clothStart: 1, clothMax: 3, clothThrowDist: 230, clothFlight: 0.5, clothItemLife: 14, blindNpc: 6, blindPlayer: 5,
+  clothOverlay: 0.2, // how much the red cloth covers a blinded bull player's screen (0.2 = 80% see-through)
+  score: { hitPerson: 10, hitPlayer: 30, hitAI: 15, hitBull: 15, cornEaten: 18, bullAsleep: 130, blind: 20, survivePerSec: 1 },
 };
 
 // ---------------------------------------------------------------- closing dust and catch-up help
@@ -93,21 +96,21 @@ window.addEventListener('keyup', e => { keys[e.code] = false; });
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 
 const BINDS = [
-  { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', act: ['KeyF', 'KeyE'], sprint: ['ShiftLeft', 'KeyG'] },
-  { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', act: ['Enter', 'Slash', 'Numpad0'], sprint: ['ShiftRight', 'Period', 'NumpadDecimal'] },
+  { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', act: ['KeyF', 'KeyE'], sprint: ['ShiftLeft', 'KeyG'], cloth: ['KeyQ', 'KeyR'] },
+  { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', act: ['Enter', 'Slash', 'Numpad0'], sprint: ['ShiftRight', 'Period', 'NumpadDecimal'], cloth: ['Quote', 'Numpad1'] },
 ];
 // On-screen controls (filled in by touch.js). `on` is true on phones/tablets.
-const TOUCH = { on: !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches), x: 0, y: 0, act: false, actEdge: false, sprint: false,
+const TOUCH = { on: !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches), x: 0, y: 0, act: false, actEdge: false, sprint: false, clothEdge: false,
   get compact() { return this.on || VW < 760 || VH < 640; } };   // small screens use the phone layout, whatever the input
 const padPrev = [{}, {}];
 function readPad(i) {
   const p = window.Pad && !Pad.busy && Pad.list[i];   // pad.js knows the button layout of each controller
   if (!p) { padPrev[i] = {}; return null; }
   const b = n => p.held[n];
-  const s = { x: p.x, y: p.y, act: b(0) || b(2), sprint: b(4) || b(5) || b(6) || b(7), dodge: b(1), start: b(9), toggle: b(3) || b(2), ok: b(Pad.ok(p)), back: b(Pad.back(p)) };
+  const s = { x: p.x, y: p.y, act: b(0) || b(2), sprint: b(4) || b(5) || b(6) || b(7), dodge: b(1), cloth: b(3), start: b(9), toggle: b(3) || b(2), ok: b(Pad.ok(p)), back: b(Pad.back(p)) };
   s.up = s.y < -0.5; s.down = s.y > 0.5; s.left = s.x < -0.5; s.right = s.x > 0.5;
   const prev = padPrev[i];
-  for (const k of ['act', 'dodge', 'start', 'toggle', 'ok', 'back', 'up', 'down', 'left', 'right']) s[k + 'Pressed'] = s[k] && prev[k] === false;
+  for (const k of ['act', 'dodge', 'cloth', 'start', 'toggle', 'ok', 'back', 'up', 'down', 'left', 'right']) s[k + 'Pressed'] = s[k] && prev[k] === false;
   padPrev[i] = s;
   return s;
 }
@@ -120,18 +123,20 @@ function readInput(i) {
   let act = b.act.some(k => keys[k]);
   let actPressed = b.act.some(k => pressed[k]);
   let sprint = b.sprint.some(k => keys[k]);
+  let clothPressed = (b.cloth || []).some(k => pressed[k]);
   const p = padState[i];
-  if (p) { x += p.x; y += p.y; act = act || p.act; actPressed = actPressed || p.actPressed; sprint = sprint || p.sprint; }
+  if (p) { x += p.x; y += p.y; act = act || p.act; actPressed = actPressed || p.actPressed; sprint = sprint || p.sprint; clothPressed = clothPressed || p.clothPressed; }
   if (i === 0 && TOUCH.on) {
     x += TOUCH.x; y += TOUCH.y; act = act || TOUCH.act; sprint = sprint || TOUCH.sprint;
     if (TOUCH.actEdge) { actPressed = true; TOUCH.actEdge = false; }
+    if (TOUCH.clothEdge) { clothPressed = true; TOUCH.clothEdge = false; }
   }
   const m = Math.hypot(x, y);
   if (m > 1) { x /= m; y /= m; }
   const sx = x, sy = y;
   // in the isometric view, screen-up is diagonal in the world: rotate the stick 45 degrees
   [x, y] = toWorld(x, y);
-  return { x, y, sx, sy, act, actPressed, sprint };
+  return { x, y, sx, sy, act, actPressed, sprint, clothPressed };
 }
 function toWorld(x, y) { return R3 ? [(x + y) * Math.SQRT1_2, (y - x) * Math.SQRT1_2] : [x, y]; }
 
@@ -526,7 +531,7 @@ class Bull {
   constructor(x, y, i) {
     this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.r = T.bullR; this.i = i;
     this.angle = rand(0, TAU); this.hide = HIDES[i % HIDES.length];
-    this.charge = 0; this.wind = 0; this.lunge = 0; this.lungeCd = 0; this.lungeDir = 0; this.toss = 0; this.chargeCd = rand(0, 1.5); this.stun = 0; this.sleep = 0; this.drowsy = 0; this.drowsyDecay = 0;
+    this.blind = 0; this.blindDir = 0; this.blindT = 0; this.charge = 0; this.wind = 0; this.lunge = 0; this.lungeCd = 0; this.lungeDir = 0; this.toss = 0; this.chargeCd = rand(0, 1.5); this.stun = 0; this.sleep = 0; this.drowsy = 0; this.drowsyDecay = 0;
     this.human = null; this.ai = { t: 0, target: null, wander: null, circle: Math.random() < 0.5 ? 1 : -1 };
     this.name = 'Bull ' + (i + 1); this.hits = 0; this.mooT = rand(3, 10); this.anim = 0; this.hitBy = new Map();
   }
@@ -536,7 +541,7 @@ class Person {
     this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.r = T.personR; this.angle = rand(0, TAU);
     this.shirt = pick(SHIRTS); this.skin = pick(SKINS); this.hat = Math.random() < 0.3 ? pick(['#e8d7a8', '#c23b2f', '#222', '#2f6fbf']) : null;
     this.home = home; this.downed = 0; this.immune = 0; this.anim = rand(0, 10);
-    this.speed = rand(0.85, 1.15); this.dodge = 0; this.dodgeCd = 0; this.human = null; this.brave = Math.random() < 0.12; this.corn = this.brave ? 2 : 0; this.throwCd = rand(0, 3);
+    this.speed = rand(0.85, 1.15); this.dodge = 0; this.dodgeCd = 0; this.human = null; this.brave = Math.random() < 0.12; this.corn = this.brave ? 2 : 0; this.cloths = this.brave && Math.random() < 0.2 ? 1 : 0; this.throwCd = rand(0, 3);
     this.ai = { t: rand(0, 0.3), dir: null, wander: null, flee: false };
     this.stamina = 1; this.cheer = rand(0, TAU);
   }
@@ -556,9 +561,9 @@ function startMatch() {
   genWorld();
   if (R3) renderBackground(0.75, false); else renderBackground();
   S.t = 0; S.phaseIdx = 0; S.phase = T.matchPhases[0][0]; S.phaseT = T.matchPhases[0][1];
-  S.bulls = []; S.people = []; S.corns = []; S.piles = []; S.parts = []; S.floaters = []; S.feed = []; S.fx = []; S.sparks = []; S.hitStop = 0; S.banner = null; S.shake = 0;
+  S.bulls = []; S.people = []; S.corns = []; S.piles = []; S.parts = []; S.floaters = []; S.feed = []; S.fx = []; S.sparks = []; S.cloths = []; S.clothItems = []; S.hitStop = 0; S.banner = null; S.shake = 0;
   S.help = { team: 'bulls', k: 0, told: false }; ZONE.r = Infinity; ZONE.step = -1; Feel.kx = Feel.ky = 0;
-  S.score = { bulls: 0, crowd: 0 }; S.stats = { peopleHit: 0, bullClashes: 0, bullsSlept: 0, cornThrown: 0 };
+  S.score = { bulls: 0, crowd: 0 }; S.stats = { peopleHit: 0, bullClashes: 0, bullsSlept: 0, cornThrown: 0, bullsBlinded: 0 };
   for (let i = 0; i < 5; i++) S.bulls.push(new Bull(FIELD.x + 250 + (i % 3) * 400 + rand(-40, 40), FIELD.y + 250 + Math.floor(i / 3) * 350 + rand(-40, 40), i));
   // crowd: watchers, farmers, townsfolk, villagers
   const spots = watchSpots.slice().sort(() => Math.random() - 0.5);
@@ -578,12 +583,13 @@ function startMatch() {
     } else {
       const s = watchSpots[(idx * 17) % watchSpots.length];
       const p = new Person(s.x, s.y, { type: 'watch', x: s.x, y: s.y });
-      p.human = pl; p.corn = T.cornStart; p.shirt = pl.color; S.people.push(p); pl.ent = p;
+      p.human = pl; p.corn = T.cornStart; p.cloths = T.clothStart; p.shirt = pl.color; S.people.push(p); pl.ent = p;
     }
     pl.cam.x = pl.ent.x; pl.cam.y = pl.ent.y;
     S.players.push(pl);
   }
   AIP.join(); // AI players fill the empty places (players.js)
+  for (const p of S.people) if (p.bot) p.cloths = T.clothStart;
   if (R3) R3.build(bg);
   S.mode = 'play';
   announce('BULL FIGHT!', 'The crowd gathers at the football field');
@@ -634,6 +640,7 @@ function update(dt) {
   separatePeople();
   bullCollisions();
   updateCorn(dt);
+  updateCloth(dt);
   for (const s of sacks) if (s.t > 0) s.t -= dt;
 
   if (S.phase === 'stampede') for (const pl of S.players) if (pl.role === 'runner' && pl.ent.downed <= 0 && outsideZone(pl.ent.x, pl.ent.y, 0) <= 0) { pl.survive = (pl.survive || 0) + dt; if (pl.survive >= 1) { pl.survive -= 1; addScore('crowd', T.score.survivePerSec); pl.pts = (pl.pts || 0) + T.score.survivePerSec; } }
@@ -669,6 +676,10 @@ function updatePlayer(pl, dt) {
     if (inp.actPressed) {
       if (e.corn > 0) throwCorn(e, e.angle);
       else feed('P' + (pl.idx + 1) + ': out of corn! Grab a sack', pl.color);
+    }
+    if (inp.clothPressed) {
+      if (e.cloths > 0) throwCloth(e, e.angle);
+      else feed('P' + (pl.idx + 1) + ': no red cloth! Sacks have them', pl.color);
     }
   }
 }
@@ -721,8 +732,12 @@ function updateBull(b, dt) {
   if (b.stun > 0) { b.vx *= 0.9; b.vy *= 0.9; b.x += b.vx * dt; b.y += b.vy * dt; resolve(b, true); return; }
 
   let desired = null, speed = T.bullWalk, accel = 3.2;
-  // a bull lunges at anyone who strays right in front of its horns
-  if (b.wind <= 0 && b.charge <= 0 && b.lunge <= 0 && b.lungeCd <= 0) {
+  if (b.blind > 0) {
+    b.blind -= dt;
+    if (b.blind <= 0) shakeOffCloth(b);
+  }
+  // a bull lunges at anyone who strays right in front of its horns (not with a cloth over its eyes)
+  if (b.blind <= 0 && b.wind <= 0 && b.charge <= 0 && b.lunge <= 0 && b.lungeCd <= 0) {
     let best = null, bd = T.lungeRange;
     for (const p of S.people) {
       if (p.downed > 0 || p.immune > 0) continue;
@@ -756,6 +771,12 @@ function updateBull(b, dt) {
     const inp = (b.human || b.bot).input;
     if (inp.x || inp.y) desired = Math.atan2(inp.y, inp.x);
     speed = T.bullWalk * (inp.sprint ? 1.25 : 1);
+    if (b.blind > 0 && desired !== null) { desired += Math.sin(S.t * 2.7 + b.i) * 0.9; speed *= 0.75; } // can't see: steering wobbles
+  } else if (b.blind > 0) { // confused: stumble about in random directions
+    b.blindT -= dt;
+    if (b.blindT <= 0) { b.blindT = rand(0.4, 1.0); b.blindDir = b.angle + rand(-2, 2); }
+    desired = steer(b, Math.cos(b.blindDir), Math.sin(b.blindDir), true, 40); speed = T.bullWalk * 0.6;
+    if (Math.random() < dt * 0.8) Sound.moo();
   } else {
     [desired, speed] = bullAI(b, dt);
     const sp0 = Math.hypot(b.vx, b.vy);
@@ -866,7 +887,12 @@ function updatePerson(p, dt) {
   // sacks
   for (const s of sacks) if (s.t <= 0 && (p.human || p.bot || (p.brave && p.corn === 0)) && dist2(p, s) < 26 * 26) {
     const max = p.human || p.bot ? T.cornMax : 2;
-    if (p.corn < max) { const n = helpFor('crowd') > 0.3 ? 5 : 3, had = p.corn; p.corn = Math.min(max, p.corn + n); s.t = 15 - 6 * helpFor('crowd'); if (p.human) { Sound.pickup(); floater(s.x, s.y - 10, 'CORN +' + (p.corn - had), '#ffe14d'); } }
+    const wantCloth = (p.human || p.bot) && p.cloths < T.clothMax;
+    if (p.corn < max || wantCloth) {
+      const n = helpFor('crowd') > 0.3 ? 5 : 3, had = p.corn; p.corn = Math.min(max, p.corn + n); s.t = 15 - 6 * helpFor('crowd');
+      if (wantCloth) p.cloths++;
+      if (p.human) { Sound.pickup(); floater(s.x, s.y - 10, 'CORN +' + (p.corn - had) + (wantCloth ? '  CLOTH +1' : ''), '#ffe14d'); }
+    }
   }
   p.dodgeCd = Math.max(0, (p.dodgeCd || 0) - dt);
   if (p.dodge > 0) { // mid dive-roll: keep the burst of speed, ignore steering
@@ -914,6 +940,10 @@ function personAI(p, dt) {
   const ai = p.ai;
   ai.t -= dt;
   const [nb, nd] = nearestBull(p, S.phase === 'stampede' ? 420 : 190);
+  // a few brave villagers carry a red cloth for a bull that charges at them
+  if (nb && p.cloths > 0 && nb.blind <= 0 && (nb.charge > 0 || nd < 150) && nd < 200 && nd > 60 && p.throwCd <= 0) {
+    throwCloth(p, Math.atan2(nb.y - p.y, nb.x - p.x), nd); p.throwCd = rand(2, 4);
+  }
   // brave villagers throw corn at nearby bulls
   if (nb && p.corn > 0 && p.throwCd <= 0 && nd < 260 && nd > 110) {
     throwCorn(p, Math.atan2(nb.y - p.y, nb.x - p.x) + rand(-0.15, 0.15), nd);
@@ -1122,6 +1152,59 @@ function updateCorn(dt) {
   S.piles = S.piles.filter(p => p.life > 0);
 }
 
+// ---------------------------------------------------------------- red cloth
+function throwCloth(p, angle, dist = T.clothThrowDist) {
+  p.cloths--;
+  const d = Math.min(dist, T.clothThrowDist);
+  S.cloths.push({ x: p.x, y: p.y, sx: p.x, sy: p.y, ex: p.x + Math.cos(angle) * d, ey: p.y + Math.sin(angle) * d, t: 0, h: 0, dur: T.clothFlight * (0.5 + 0.5 * d / T.clothThrowDist), angle, from: p });
+  if (p.human) Sound.tone(300, 0.15, 'sawtooth', 0.04, 200);
+}
+function blindBull(b, from, x, y) {
+  b.blind = b.human || b.bot ? T.blindPlayer : T.blindNpc; b.charge = 0; b.wind = 0; b.lunge = 0; b.blindT = 0;
+  S.stats.bullsBlinded++;
+  addScore('crowd', T.score.blind, x, y - 20); AIP.credit(from, T.score.blind, 'blind', b);
+  S.fx.push({ type: 'pop', x, y, t: 0, max: 0.9, text: pick(['OLÉ!', 'BLINDED!', 'WHO TURNED OFF THE LIGHTS?']), color: '#ff4d4d', rot: rand(-0.2, 0.2), big: true });
+  S.fx.push({ type: 'ring', x, y, t: 0, max: 0.4, r0: 8, r1: 70, color: '#ff4d4d' });
+  feed(b.name + ' has a red cloth over its eyes!', '#ff6b6b');
+  Sound.tone(220, 0.3, 'sawtooth', 0.06, -120);
+}
+function shakeOffCloth(b) {
+  b.blind = 0;
+  // the cloth drops on the ground where anyone on the crowd's side can pick it up again
+  S.clothItems.push({ x: b.x + rand(-30, 30), y: b.y + rand(-30, 30), life: T.clothItemLife, angle: rand(0, TAU) });
+  dust(b.x, b.y, 6); feed(b.name + ' shook off the red cloth', '#ff8a5c');
+}
+function updateCloth(dt) {
+  for (const c of S.cloths) {
+    c.t += dt;
+    const k = Math.min(1, c.t / c.dur);
+    c.x = c.sx + (c.ex - c.sx) * k; c.y = c.sy + (c.ey - c.sy) * k; c.h = Math.sin(k * Math.PI) * 30;
+    for (const b of S.bulls) if (b.sleep <= 0 && b.blind <= 0 && dist2(c, b) < (b.r + 16) ** 2) { blindBull(b, c.from, b.x, b.y); c.done = true; break; }
+    if (!c.done && k >= 1) { c.done = true; S.clothItems.push({ x: c.ex, y: c.ey, life: T.clothItemLife, angle: c.angle }); }
+  }
+  S.cloths = S.cloths.filter(c => !c.done);
+  for (const it of S.clothItems) {
+    it.life -= dt;
+    for (const p of S.people) if ((p.human || p.bot) && p.downed <= 0 && p.cloths < T.clothMax && dist2(p, it) < 22 * 22) {
+      p.cloths++; it.life = 0; if (p.human) { Sound.pickup(); floater(it.x, it.y - 10, 'CLOTH +1', '#ff6b6b'); } break;
+    }
+  }
+  S.clothItems = S.clothItems.filter(it => it.life > 0);
+}
+// a blinded bull player's own view gets the red cloth over it
+function drawClothOverlay(pl, vx, vy, vw, vh) {
+  if (pl.role !== 'bull' || !(pl.ent.blind > 0)) return;
+  ctx.save();
+  ctx.globalAlpha = T.clothOverlay;
+  ctx.fillStyle = '#c1121f'; ctx.fillRect(vx, vy, vw, vh);
+  // folds in the fabric
+  const g = ctx.createLinearGradient(vx, 0, vx + vw, 0);
+  for (let i = 0; i <= 10; i++) g.addColorStop(i / 10, i % 2 ? 'rgba(90,0,8,0.9)' : 'rgba(255,70,70,0.6)');
+  ctx.fillStyle = g; ctx.fillRect(vx, vy, vw, vh);
+  ctx.restore();
+  outlinedText('Red cloth over your eyes! ' + Math.ceil(pl.ent.blind) + 's', vx + vw / 2, vy + 96, 20, '#ffd0d0');
+}
+
 // ---------------------------------------------------------------- menus
 function updateMenus() {
   const p0 = padState[0], p1 = padState[1];
@@ -1194,6 +1277,9 @@ function drawView(pl, vx, vy, vw, vh, cam) {
   ents.sort((a, b) => a.y - b.y);
   for (const e of ents) e instanceof Bull ? drawBull(e) : drawPerson(e);
   for (const c of S.corns) if (vis(c.x, c.y)) drawCornFlying(c);
+  for (const c of S.cloths) if (vis(c.x, c.y)) { ctx.save(); ctx.translate(c.x, c.y - c.h); ctx.rotate(c.t * 9); ctx.fillStyle = '#d62828'; ctx.fillRect(-9, -9, 18, 18); ctx.restore(); }
+  for (const it of S.clothItems) if (vis(it.x, it.y)) { ctx.save(); ctx.translate(it.x, it.y); ctx.rotate(it.angle); ctx.globalAlpha = Math.min(1, it.life); ctx.fillStyle = '#d62828'; ctx.fillRect(-10, -8, 20, 16); ctx.restore(); }
+  for (const b of S.bulls) if (b.blind > 0 && vis(b.x, b.y)) { ctx.fillStyle = '#d62828'; ctx.beginPath(); ctx.ellipse(b.x + Math.cos(b.angle) * 28, b.y + Math.sin(b.angle) * 28, 16, 14, b.angle, 0, TAU); ctx.fill(); }
   // tree canopies on top (you can hide under them)
   for (const t of trees) if (vis(t.x, t.y, t.r)) drawCanopy(t, pl);
   // charge aim line for a human bull
@@ -1225,6 +1311,7 @@ function drawView(pl, vx, vy, vw, vh, cam) {
     drawPlayerHUD(pl, vx, vy, vw, vh);
     if (pl.role === 'bull' && pl.ent.sleep > 0) { ctx.fillStyle = 'rgba(20,20,60,0.45)'; ctx.fillRect(vx, vy, vw, vh); bigText('Zzz... ' + Math.ceil(pl.ent.sleep), vx + vw / 2, vy + vh / 2, 40, '#cfd8ff'); }
     if (pl.role === 'runner' && pl.ent.downed > 0) { ctx.fillStyle = 'rgba(120,20,10,0.3)'; ctx.fillRect(vx, vy, vw, vh); bigText('FLATTENED!', vx + vw / 2, vy + vh / 2, 40, '#ffd0c0'); }
+    drawClothOverlay(pl, vx, vy, vw, vh);
   }
 }
 
@@ -1391,13 +1478,13 @@ function drawPlayerHUD(pl, vx, vy, vw, vh) {
     ctx.fillStyle = '#ff6b4a'; ctx.fillRect(x + 120, y + 32, 115 * (1 - e.chargeCd / (T.chargeCd + T.chargeTime)), 10);
     smallText('Drowsy ' + '●'.repeat(e.drowsy) + '○'.repeat(T.drowsyToSleep - e.drowsy) + '   Hits ' + e.hits, x + 12, y + 54, 12, '#ddd', 'left');
   } else {
-    smallText('Corn ' + e.corn + '/' + T.cornMax, x + 12, y + 38, 13, '#ffe14d', 'left');
+    smallText('Corn ' + e.corn + '/' + T.cornMax + '   Cloth ' + e.cloths, x + 12, y + 38, 13, '#ffe14d', 'left');
     ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(x + 120, y + 32, 115, 10);
     ctx.fillStyle = e.stamina > 0.25 ? '#5fd35f' : '#e0a030'; ctx.fillRect(x + 120, y + 32, 115 * e.stamina, 10);
     smallText(S.phase === 'stampede' ? 'Dodge the bulls! Feed them corn.' : 'Watch the fight, grab corn sacks', x + 12, y + 54, 12, '#ddd', 'left');
   }
   const ctl = moveName(pl.idx) + ' move · ' + bindName(pl.idx, 'act', 1) + (pl.role === 'bull' ? ' charge · ' : ' throw corn · ') +
-              bindName(pl.idx, 'sprint', 1) + (pl.role === 'bull' ? ' trot' : usesPad(pl.idx) ? ' sprint · ' + Pad.name(1, pl.idx) + ' dive' : ' sprint · double-tap to dodge') + (usesPad(pl.idx) ? ' · ' + Pad.name(9, pl.idx) : ' · Esc') + ' pause';
+              bindName(pl.idx, 'sprint', 1) + (pl.role === 'bull' ? ' trot' : (usesPad(pl.idx) ? ' sprint · ' + Pad.name(1, pl.idx) + ' dive · ' + Pad.name(3, pl.idx) : ' sprint · double-tap to dodge · ' + bindName(pl.idx, 'cloth', 1)) + ' red cloth') + (usesPad(pl.idx) ? ' · ' + Pad.name(9, pl.idx) : ' · Esc') + ' pause';
   smallText(ctl, x + 4, y - 10, 11, 'rgba(255,255,255,0.7)', 'left');
 }
 
@@ -1412,7 +1499,7 @@ function drawPlayerHUDTouch(pl, x, y) {
     ctx.fillStyle = '#ff6b4a'; ctx.fillRect(x + 112, y + 27, 78 * (1 - e.chargeCd / (T.chargeCd + T.chargeTime)), 9);
     smallText('Drowsy ' + '●'.repeat(e.drowsy) + '○'.repeat(T.drowsyToSleep - e.drowsy) + '  Hits ' + e.hits, x + 10, y + 46, 11, '#ddd', 'left');
   } else {
-    smallText('Corn ' + e.corn + '/' + T.cornMax, x + 10, y + 32, 12, '#ffe14d', 'left');
+    smallText('Corn ' + e.corn + ' · Cloth ' + e.cloths, x + 10, y + 32, 12, '#ffe14d', 'left');
     ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(x + 112, y + 27, 78, 9);
     ctx.fillStyle = e.stamina > 0.25 ? '#5fd35f' : '#e0a030'; ctx.fillRect(x + 112, y + 27, 78 * e.stamina, 9);
     smallText(usesPad(pl.idx) ? Pad.name(0, pl.idx) + ' throw · ' + Pad.name(1, pl.idx) + ' dive' : TOUCH.on ? 'Flick the stick twice to dive' : 'Double-tap a direction to dive', x + 10, y + 46, 11, '#ddd', 'left');
@@ -1554,7 +1641,7 @@ const BIND_KEY = 'bullRacerBinds.v1';
   } catch (e) { /* storage unavailable: keep defaults */ }
 })();
 function saveBinds() { try { localStorage.setItem(BIND_KEY, JSON.stringify(BINDS)); } catch (e) { /* ignore */ } }
-const BIND_ROWS = [['up', 'Move up'], ['down', 'Move down'], ['left', 'Move left'], ['right', 'Move right'], ['act', 'Charge / throw corn'], ['sprint', 'Trot / sprint']];
+const BIND_ROWS = [['up', 'Move up'], ['down', 'Move down'], ['left', 'Move left'], ['right', 'Move right'], ['act', 'Charge / throw corn'], ['sprint', 'Trot / sprint'], ['cloth', 'Throw red cloth']];
 const KEY_NAMES = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift', ControlLeft: 'L-Ctrl', ControlRight: 'R-Ctrl',
   AltLeft: 'L-Alt', AltRight: 'R-Alt', Space: 'Space', Enter: 'Enter', NumpadEnter: 'Num Enter', Slash: '/', Period: '.', Comma: ',', Semicolon: ';', Quote: "'",
   BracketLeft: '[', BracketRight: ']', Backslash: '\\', Minus: '-', Equal: '=', Backquote: '`', Tab: 'Tab', Backspace: 'Backspace', NumpadDecimal: 'Num .', CapsLock: 'Caps' };

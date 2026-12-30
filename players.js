@@ -332,7 +332,22 @@ const AIP = (() => {
       for (const b of bots) {
         b.talkT -= dt; b.bubbleT -= dt;
         if (b.role === 'bull') { playBull(b, dt); if (b.input.actPressed && b.ent.chargeCd <= 0 && b.ent.charge <= 0) startCharge(b.ent); }
-        else { playRunner(b, dt); if (b.input.actPressed && b.ent.corn > 0) throwCorn(b.ent, b.ent.angle); }
+        else {
+          playRunner(b, dt); if (b.input.actPressed && b.ent.corn > 0) throwCorn(b.ent, b.ent.angle);
+          // red cloth: thrown at a bull bearing down on them, aimed with the same wobble as corn
+          const e = b.ent; b.clothCd = (b.clothCd || 0) - dt;
+          if (e.cloths > 0 && e.downed <= 0 && b.clothCd <= 0) {
+            for (const bl of S.bulls) {
+              if (bl.blind > 0 || bl.sleep > 0) continue;
+              const d = Math.hypot(bl.x - e.x, bl.y - e.y);
+              if (d < 210 && d > 60 && (bl.charge > 0 || bl.lunge > 0 || d < 120)) {
+                b.clothCd = rand(1.5, 3);
+                if (Math.random() < 0.6) throwCloth(e, Math.atan2(bl.y - e.y, bl.x - e.x) + gauss() * b.aim, d);
+                break;
+              }
+            }
+          }
+        }
       }
     },
     // personal points for the final table, plus the talk that goes with big moments

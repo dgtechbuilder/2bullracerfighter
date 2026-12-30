@@ -196,7 +196,7 @@
   function instanced(geo, material, count) { const m = new THREE.InstancedMesh(geo, material, count); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; worldGroup.add(m); return m; }
   const whiteMat = () => new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
 
-  let bull3 = [], rings = [], dustMesh, kernels, shadows, sparks;
+  let bull3 = [], rings = [], dustMesh, kernels, shadows, sparks, clothPool = [];
   function buildCharacters() {
     const n = S.people.length; peopleCap = n;
     PART.legs = instanced(legGeo, whiteMat(), n * 2);
@@ -226,6 +226,8 @@
     });
     dustMesh = instanced(G.sphereLo, new THREE.MeshStandardMaterial({ color: 0xd8bf94, transparent: true, opacity: 0.45, roughness: 1, depthWrite: false }), 400);
     kernels = instanced(G.sphereLo, new THREE.MeshStandardMaterial({ color: 0xf2c94c, roughness: 0.5 }), 600);
+    const clothGeo = new THREE.PlaneGeometry(24, 20, 4, 3);
+    clothPool = Array.from({ length: 24 }, () => { const m = new THREE.Mesh(clothGeo, new THREE.MeshStandardMaterial({ color: 0xd62828, side: THREE.DoubleSide, roughness: 0.9, transparent: true })); m.visible = false; worldGroup.add(m); return m; });
     sparks = instanced(G.sphereLo, new THREE.MeshBasicMaterial({ color: 0xffffff }), 300);
   }
 
@@ -260,7 +262,14 @@
       add(head, G.sphereLo, mat('#3a2a1a'), 8, 44, s * 30, 2.6, 2.6, 2.6);
     }
     worldGroup.add(g);
-    return { b, g, body, torso, legs, tail, head, eyes, pupils, hideM, baseColor: new THREE.Color(hide) };
+    // red cloth over the head (shown while blinded): a dome over the eyes and two hanging flaps
+    const cloth = new THREE.Group(); head.add(cloth);
+    const clothM = mat('#d62828', { side: THREE.DoubleSide, roughness: 0.9 }), clothDark = mat('#9b1020', { side: THREE.DoubleSide, roughness: 0.9 });
+    add(cloth, G.sphere, clothM, 12, 6, 0, 13.5, 11, 12.5);
+    for (const sd of [1, -1]) add(cloth, G.box, clothDark, 10, -4, sd * 11.5, 16, 16, 1.2, sd * 0.15, 0, 0);
+    add(cloth, G.box, clothM, 23, -2, 0, 1.2, 14, 18);
+    cloth.visible = false;
+    return { b, g, body, torso, legs, tail, head, eyes, pupils, hideM, cloth, baseColor: new THREE.Color(hide) };
   }
 
   // ---------------------------------------------------------------- per-frame sync
@@ -327,6 +336,8 @@
       B.tail.rotation.x = Math.sin(t * 4 + b.i) * 0.5;
       for (const e of B.eyes) e.scale.y = sleeping ? 0.7 : 4.6;
       for (const p of B.pupils) p.visible = !sleeping;
+      B.cloth.visible = b.blind > 0;
+      if (b.blind > 0) B.cloth.rotation.x = Math.sin(t * 9 + b.i) * 0.12;
       B.hideM.emissive.setRGB(b.charge > 0 ? 0.35 : b.wind > 0 ? 0.2 + 0.25 * (Math.sin(t * 40) > 0) : 0, 0, 0);
       compose(mOut, b.x + 4, 0.6, b.y + 4, 0, -b.angle, 0, 44, 1, 28);
       shadows.setMatrixAt(si++, mOut);
@@ -334,7 +345,16 @@
     return si;
   }
 
+  function syncCloths(t) {
+    let n = 0;
+    for (const c of S.cloths) { if (n >= clothPool.length) break; const m = clothPool[n++]; m.visible = true; m.material.opacity = 1;
+      m.position.set(c.x, 14 + c.h, c.y); m.rotation.set(-Math.PI / 2 + Math.sin(t * 14) * 0.5, c.t * 10, Math.sin(t * 11) * 0.4); }
+    for (const it of S.clothItems) { if (n >= clothPool.length) break; const m = clothPool[n++]; m.visible = true; m.material.opacity = Math.min(1, it.life);
+      m.position.set(it.x, 1.2, it.y); m.rotation.set(-Math.PI / 2, 0, it.angle); }
+    for (; n < clothPool.length; n++) clothPool[n].visible = false;
+  }
   function syncFx(t) {
+    syncCloths(t);
     let n = 0;
     for (const p of S.parts) {
       if (n >= 400) break;
@@ -452,6 +472,7 @@
       } else if (b.drowsy > 0) {
         for (let i = 0; i < T.drowsyToSleep; i++) { ctx.fillStyle = i < b.drowsy ? '#f2c94c' : 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.arc(x - 12 + i * 12, y, 4.5, 0, TAU); ctx.fill(); }
       }
+      if (b.blind > 0) for (let i = 0; i < 2; i++) { const k = (S.t * 0.9 + i / 2) % 1; ctx.globalAlpha = 1 - k; outlinedText('?', x - 10 + i * 20, y - k * 24, 20, '#ffd0d0'); ctx.globalAlpha = 1; }
       if (b.stun > 0 && b.sleep <= 0) for (let i = 0; i < 3; i++) { const a = S.t * 6 + i * TAU / 3; outlinedText('*', x + Math.cos(a) * 18, y + 6 + Math.sin(a) * 5, 16, '#fff6a0'); }
       if (b.human) outlinedText('P' + (b.human.idx + 1), x, y - 16, 15, b.human.color);
       else if (b.bot) AIP.drawTag(b.bot, x, y - 16);
@@ -487,6 +508,7 @@
     drawPlayerHUD(pl, vx, vy, vw, vh);
     if (pl.role === 'bull' && pl.ent.sleep > 0) { ctx.fillStyle = 'rgba(20,20,60,0.45)'; ctx.fillRect(vx, vy, vw, vh); bigText('Zzz... ' + Math.ceil(pl.ent.sleep), vx + vw / 2, vy + vh / 2, 40, '#cfd8ff'); }
     if (pl.role === 'runner' && pl.ent.downed > 0) { ctx.fillStyle = 'rgba(120,20,10,0.3)'; ctx.fillRect(vx, vy, vw, vh); bigText('FLATTENED!', vx + vw / 2, vy + vh / 2, 40, '#ffd0c0'); }
+    drawClothOverlay(pl, vx, vy, vw, vh);
   }
 
   R3 = { build, render, hide, renderer, scene };

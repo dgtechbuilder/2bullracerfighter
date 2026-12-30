@@ -14,7 +14,7 @@ top-down 2D view.
 | Team | How you score |
 | --- | --- |
 | **Bulls** | Ram other bulls (+15), flatten villagers (+10), flatten a human villager (+30). Chaos wins. |
-| **Crowd** | Survive stampedes (+1/s), feed a bull corn (+10), put a bull to sleep with 3 corn (+60). |
+| **Crowd** | Survive stampedes (+1/s), feed a bull corn (+18), put a bull to sleep with 3 corn (+130). |
 
 Each player picks a side on the title screen. Both on the same side is co-op; opposite
 sides is versus. Highest team score when the match ends wins.
@@ -26,11 +26,13 @@ Bull fight (≈20s) → Stampede (≈30s), three times, with a longer final stam
 - **Bull fight:** bulls return to the field and lock horns. The wall round the field is
   broken into short rail sections with wide gaps, so everyone can cut straight across.
 - **Stampede:** bulls chase the crowd anywhere on the map.
-- **Final stampede:** a ring closes on the football field, and points only count inside it, for both teams.
-
-A bull paws the ground and lights up its lane before it charges, so there is always a moment to dodge.
-A team 60 or more points behind gets help until it closes the gap: bulls recharge faster, or corn
-sacks refill faster. The score bar shows it. `R` on the end screen starts a rematch straight away.
+- **Charge warning:** a bull paws the ground and its lane lights up red before it charges, so there is always a moment to dodge.
+- **Final stampede:** a wall of dust closes in on the football field in four steps. The next ring is
+  shown first (and on the mini-map). In the dust everyone is slower and villagers earn nothing for surviving.
+- **Catch-up help:** the side that is behind gets help that grows with the gap and fades as it catches up.
+  Bulls charge again sooner; the crowd gets fuller corn sacks. The top bar shows when it is on.
+- **Result:** a bar shows how close the losing side came. Space (or the controller's OK button) starts a rematch
+  with the same sides, Esc goes to the menu.
 
 ## Controls
 
@@ -63,6 +65,7 @@ It's a static site with no build step. In the repo's **Settings → Pages**, cho
 ## Files
 
 - `index.html` – page shell
+- `feel.js` – screen effects setting (Full, Gentle, Off, in the pause menu), camera nudge and the "so close" bar; the same file is used in Kunta's other web games
 - `game.js` – game logic, HUD and the 2D fallback view. Tuning values live in the `T` object at the top.
 - `render3d.js` – isometric 3D renderer: buildings, huts, crops, villagers and bulls.
 - `touch.js` – on-screen joystick and buttons for phones.

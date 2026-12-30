@@ -78,7 +78,8 @@
   }
   tap('tc-role', () => { pressed['KeyF'] = true; });
   tap('tc-start', () => { pressed['Space'] = true; });
-  tap('tc-menu', () => { pressed['Space'] = true; });
+  tap('tc-again', () => { pressed['Space'] = true; });
+  tap('tc-menu', () => { pressed['Escape'] = true; });
   tap('tc-pause', () => { pressed['KeyP'] = true; });
   tap('tc-resume', () => { pressed['KeyP'] = true; });
   tap('tc-quit', () => { S.paused = false; S.mode = 'title'; });
@@ -86,7 +87,7 @@
   // ---- keep the overlay in step with the game
   function sync() {
     // the pause menu is drawn on the canvas and is tappable, so hide the old overlay buttons
-    const mode = S.mode === 'play' && S.paused ? 'none' : (S.mode === 'over' && S.overT <= 1 ? 'none' : S.mode);
+    const mode = S.mode === 'play' && S.paused ? 'none' : (S.mode === 'over' && S.overT <= OVER_WAIT ? 'none' : S.mode);
     if (ui.dataset.mode !== mode) ui.dataset.mode = mode;
     const pl = S.players[0];
     if (S.mode === 'play' && pl) {

@@ -44,6 +44,9 @@
   #tc-act.cool { opacity: .45; }
   #tc-run { width: 68px; height: 68px; right: calc(122px + env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom)); font-size: 12px; }
   #tc-run.held, #tc-act.held { background: #ffd23f; color: #2a1a0a; }
+  #tc-cloth { position: absolute; border-radius: 50%; padding: 0; width: 62px; height: 62px; right: calc(34px + env(safe-area-inset-right)); bottom: calc(132px + env(safe-area-inset-bottom)); background: rgba(214,40,40,.85); font-size: 11px; display: grid; place-items: center; }
+  #tc-cloth.held { background: #ffd23f; color: #2a1a0a; }
+  #tc-cloth.hide { display: none; }
   #tc-pause { position: absolute; top: 6px; right: calc(8px + env(safe-area-inset-right)); width: 44px; height: 44px; min-height: 0; padding: 0; font-size: 18px; border-radius: 12px; display: none; }
   #touch-ui[data-mode="play"] #tc-pause { display: block; }
   /* the pause button lives in the corner beside the mini-map on phones */
@@ -63,6 +66,7 @@
     <div id="tc-base"><div id="tc-knob"></div></div>
     <button class="tc-btn" id="tc-run" type="button">SPRINT</button>
     <button class="tc-btn" id="tc-act" type="button">THROW</button>
+    <button class="tc-btn" id="tc-cloth" type="button">CLOTH</button>
     <button class="tc-btn" id="tc-pause" type="button" aria-label="Pause">&#10074;&#10074;</button>
   </div>
   <div id="tc-over">

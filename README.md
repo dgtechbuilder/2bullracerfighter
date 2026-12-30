@@ -26,6 +26,7 @@ Bull fight (≈20s) → Stampede (≈30s), three times, with a longer final stam
 - **Bull fight:** bulls return to the field and lock horns. The wall round the field is
   broken into short rail sections with wide gaps, so everyone can cut straight across.
 - **Stampede:** bulls chase the crowd anywhere on the map.
+- **Charge warning:** a bull paws the ground and its lane lights up red before it charges, so there is always a moment to dodge.
 - **Final stampede:** a wall of dust closes in on the football field in four steps. The next ring is
   shown first (and on the mini-map). In the dust everyone is slower and villagers earn nothing for surviving.
 - **Catch-up help:** the side that is behind gets help that grows with the gap and fades as it catches up.
@@ -56,7 +57,7 @@ restart the match, or exit to the main menu.
 - Some farm plots are fenced with two gates. Fences stop bulls but not people. Narrow alleys in town are too tight for a bull.
 - Tree canopies hide you on screen, not from the bulls.
 - Grab glowing corn sacks to refill (max 6).
-- Red cloth: throw it over a bull's head and it stumbles about blind for a few seconds. You start with one and sacks give more (max 3). A bull player who is blinded sees a red cloth over their screen; tune its strength with `T.clothOverlay` (0.2 = 80% see-through).
+- Red cloth: throw it over a bull's head and it stumbles about blind for about 3 seconds. After it shakes the cloth off, it can't be blinded again for 10 seconds. You start with one and sacks give more (max 3). A bull player who is blinded sees a red cloth over their screen; tune its strength with `T.clothOverlay` (0.2 = 80% see-through).
 
 ## Hosting on GitHub Pages
 

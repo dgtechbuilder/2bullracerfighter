@@ -37,7 +37,8 @@ const angDiff = (a, b) => { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU; if
 const T = {
   matchPhases: [['fight', 20], ['stampede', 30], ['fight', 18], ['stampede', 32], ['fight', 16], ['stampede', 40]],
   bullR: 22, personR: 9,
-  bullWalk: 170, bullReturn: 240, bullCharge: 430, chargeTime: 0.7, chargeCd: 1.8,
+  bullWalk: 170, bullReturn: 240, bullCharge: 460, chargeTime: 0.7, chargeCd: 1.4,
+  windUp: 0.28, windUpPlayer: 0.12,         // a bull paws the ground before it charges, so there is always a warning
   personWalk: 95, personFlee: 150, runnerSpeed: 150, runnerSprint: 215,
   staminaDrain: 0.45, staminaRegen: 0.25,
   downedNpc: 5, downedPlayer: 2.5, getUpImmune: 1.5,
@@ -46,7 +47,7 @@ const T = {
   dodgeTime: 0.24, dodgeSpeed: 560, dodgeCd: 0.65, doubleTap: 0.3,
   drowsyToSleep: 3, sleepNpc: 11, sleepPlayer: 7,
   // red cloth: thrown over a bull's head it can't see and wanders about confused
-  clothStart: 1, clothMax: 3, clothThrowDist: 230, clothFlight: 0.5, clothItemLife: 14, blindNpc: 6, blindPlayer: 5,
+  clothStart: 1, clothMax: 3, clothThrowDist: 230, clothFlight: 0.5, clothItemLife: 14, blindNpc: 3, blindPlayer: 2.5, blindGrace: 10, // after shaking one off, a bull can't be blinded again for this long
   clothOverlay: 0.2, // how much the red cloth covers a blinded bull player's screen (0.2 = 80% see-through)
   score: { hitPerson: 10, hitPlayer: 30, hitAI: 15, hitBull: 15, cornEaten: 18, bullAsleep: 130, blind: 20, survivePerSec: 1 },
 };
@@ -530,7 +531,7 @@ class Bull {
   constructor(x, y, i) {
     this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.r = T.bullR; this.i = i;
     this.angle = rand(0, TAU); this.hide = HIDES[i % HIDES.length];
-    this.blind = 0; this.blindDir = 0; this.blindT = 0; this.charge = 0; this.lunge = 0; this.lungeCd = 0; this.lungeDir = 0; this.toss = 0; this.chargeCd = rand(0, 1.5); this.stun = 0; this.sleep = 0; this.drowsy = 0; this.drowsyDecay = 0;
+    this.blind = 0; this.blindSafe = 0; this.blindDir = 0; this.blindT = 0; this.charge = 0; this.wind = 0; this.lunge = 0; this.lungeCd = 0; this.lungeDir = 0; this.toss = 0; this.chargeCd = rand(0, 1.5); this.stun = 0; this.sleep = 0; this.drowsy = 0; this.drowsyDecay = 0;
     this.human = null; this.ai = { t: 0, target: null, wander: null, circle: Math.random() < 0.5 ? 1 : -1 };
     this.name = 'Bull ' + (i + 1); this.hits = 0; this.mooT = rand(3, 10); this.anim = 0; this.hitBy = new Map();
   }
@@ -684,7 +685,7 @@ function updatePlayer(pl, dt) {
 }
 
 function startCharge(b) {
-  b.charge = T.chargeTime; b.chargeCd = T.chargeCd + T.chargeTime;
+  b.wind = b.human ? T.windUpPlayer : T.windUp; b.windMax = b.wind; b.chargeCd = T.chargeCd + T.chargeTime;
   dust(b.x, b.y, 8);
   if (Math.random() < 0.5 || b.human) Sound.moo();
 }
@@ -717,6 +718,7 @@ function moveEntity(e, desiredAngle, speed, accel, dt, isBull) {
 
 function updateBull(b, dt) {
   b.chargeCd = Math.max(0, b.chargeCd - dt * (b.charge > 0 ? 1 : 1 + 0.7 * helpFor('bulls')));
+  if (b.stun > 0 || b.sleep > 0) b.wind = 0;
   b.lungeCd = Math.max(0, b.lungeCd - dt); b.toss = Math.max(0, b.toss - dt);
   b.stun = Math.max(0, b.stun - dt);
   for (const [k, v] of b.hitBy) { if (v - dt <= 0) b.hitBy.delete(k); else b.hitBy.set(k, v - dt); }
@@ -730,12 +732,13 @@ function updateBull(b, dt) {
   if (b.stun > 0) { b.vx *= 0.9; b.vy *= 0.9; b.x += b.vx * dt; b.y += b.vy * dt; resolve(b, true); return; }
 
   let desired = null, speed = T.bullWalk, accel = 3.2;
+  b.blindSafe = Math.max(0, b.blindSafe - dt);
   if (b.blind > 0) {
     b.blind -= dt;
     if (b.blind <= 0) shakeOffCloth(b);
   }
   // a bull lunges at anyone who strays right in front of its horns (not with a cloth over its eyes)
-  if (b.blind <= 0 && b.charge <= 0 && b.lunge <= 0 && b.lungeCd <= 0) {
+  if (b.blind <= 0 && b.wind <= 0 && b.charge <= 0 && b.lunge <= 0 && b.lungeCd <= 0) {
     let best = null, bd = T.lungeRange;
     for (const p of S.people) {
       if (p.downed > 0 || p.immune > 0) continue;
@@ -744,7 +747,15 @@ function updateBull(b, dt) {
     }
     if (best) { b.lunge = T.lungeTime; b.lungeCd = T.lungeCd; b.lungeDir = Math.atan2(best.y - b.y, best.x - b.x); b.toss = 0.35; dust(b.x, b.y, 5); }
   }
-  if (b.lunge > 0) {
+  if (b.wind > 0) { // pawing the ground: it can still turn a little, then it goes
+    b.wind -= dt;
+    const ctl = b.human || b.bot, inp = ctl && ctl.input;
+    const to = inp ? (inp.x || inp.y ? Math.atan2(inp.y, inp.x) : null) : b.ai.target ? Math.atan2(b.ai.target.y - b.y, b.ai.target.x - b.x) : null;
+    if (to !== null) b.angle += clamp(angDiff(b.angle, to), -1, 1) * 3.2 * dt;
+    b.anim += dt * 9; speed = 0; accel = 10;
+    if (Math.random() < dt * 22) S.parts.push({ x: b.x - Math.cos(b.angle) * 16 + rand(-8, 8), y: b.y - Math.sin(b.angle) * 16 + rand(-8, 8), vx: rand(-50, 50) - Math.cos(b.angle) * 60, vy: rand(-50, 50) - Math.sin(b.angle) * 60, t: 0.5, max: 0.5, r: rand(4, 9), c: 'rgba(200,170,120,' });
+    if (b.wind <= 0) { b.wind = 0; b.charge = T.chargeTime; }
+  } else if (b.lunge > 0) {
     b.lunge -= dt;
     b.angle += angDiff(b.angle, b.lungeDir) * Math.min(1, dt * 18);
     desired = b.lungeDir; speed = T.lungeSpeed; accel = 16;
@@ -777,7 +788,7 @@ function updateBull(b, dt) {
     }
   }
   const hitWall = moveEntity(b, desired, speed, accel, dt, true);
-  if (desired !== null && b.charge <= 0 && b.lunge <= 0) b.angle += angDiff(b.angle, desired) * Math.min(1, dt * 6);
+  if (desired !== null && b.wind <= 0 && b.charge <= 0 && b.lunge <= 0) b.angle += angDiff(b.angle, desired) * Math.min(1, dt * 6);
   const sp = Math.hypot(b.vx, b.vy);
   b.anim += sp * dt * 0.08;
   if (b.charge > 0 && hitWall === 1 && sp < T.bullCharge * 0.6) { // rammed a wall
@@ -931,7 +942,7 @@ function personAI(p, dt) {
   ai.t -= dt;
   const [nb, nd] = nearestBull(p, S.phase === 'stampede' ? 420 : 190);
   // a few brave villagers carry a red cloth for a bull that charges at them
-  if (nb && p.cloths > 0 && nb.blind <= 0 && (nb.charge > 0 || nd < 150) && nd < 200 && nd > 60 && p.throwCd <= 0) {
+  if (nb && p.cloths > 0 && nb.blind <= 0 && nb.blindSafe <= 0 && (nb.charge > 0 || nd < 150) && nd < 200 && nd > 60 && p.throwCd <= 0) {
     throwCloth(p, Math.atan2(nb.y - p.y, nb.x - p.x), nd); p.throwCd = rand(2, 4);
   }
   // brave villagers throw corn at nearby bulls
@@ -1119,7 +1130,7 @@ function feedBull(b, x, y, from) {
   Sound.crunch();
   for (let i = 0; i < 6; i++) S.parts.push({ x, y, vx: rand(-50, 50), vy: rand(-50, 50), t: 0.5, max: 0.5, r: 3, c: 'rgba(240,200,60,' });
   if (b.drowsy >= T.drowsyToSleep) {
-    b.drowsy = 0; b.sleep = b.human || b.bot ? T.sleepPlayer : T.sleepNpc; b.charge = 0;
+    b.drowsy = 0; b.wind = 0; b.sleep = b.human || b.bot ? T.sleepPlayer : T.sleepNpc; b.charge = 0;
     S.stats.bullsSlept++;
     addScore('crowd', T.score.bullAsleep, b.x, b.y - 30); AIP.credit(from, T.score.bullAsleep, 'sleep', b);
     feed(b.name + ' fell asleep! Zzz', '#ffe14d');
@@ -1150,7 +1161,7 @@ function throwCloth(p, angle, dist = T.clothThrowDist) {
   if (p.human) Sound.tone(300, 0.15, 'sawtooth', 0.04, 200);
 }
 function blindBull(b, from, x, y) {
-  b.blind = b.human || b.bot ? T.blindPlayer : T.blindNpc; b.charge = 0; b.lunge = 0; b.blindT = 0;
+  b.blind = b.human || b.bot ? T.blindPlayer : T.blindNpc; b.charge = 0; b.wind = 0; b.lunge = 0; b.blindT = 0;
   S.stats.bullsBlinded++;
   addScore('crowd', T.score.blind, x, y - 20); AIP.credit(from, T.score.blind, 'blind', b);
   S.fx.push({ type: 'pop', x, y, t: 0, max: 0.9, text: pick(['OLÉ!', 'BLINDED!', 'WHO TURNED OFF THE LIGHTS?']), color: '#ff4d4d', rot: rand(-0.2, 0.2), big: true });
@@ -1159,7 +1170,7 @@ function blindBull(b, from, x, y) {
   Sound.tone(220, 0.3, 'sawtooth', 0.06, -120);
 }
 function shakeOffCloth(b) {
-  b.blind = 0;
+  b.blind = 0; b.blindSafe = T.blindGrace;
   // the cloth drops on the ground where anyone on the crowd's side can pick it up again
   S.clothItems.push({ x: b.x + rand(-30, 30), y: b.y + rand(-30, 30), life: T.clothItemLife, angle: rand(0, TAU) });
   dust(b.x, b.y, 6); feed(b.name + ' shook off the red cloth', '#ff8a5c');
@@ -1169,7 +1180,7 @@ function updateCloth(dt) {
     c.t += dt;
     const k = Math.min(1, c.t / c.dur);
     c.x = c.sx + (c.ex - c.sx) * k; c.y = c.sy + (c.ey - c.sy) * k; c.h = Math.sin(k * Math.PI) * 30;
-    for (const b of S.bulls) if (b.sleep <= 0 && b.blind <= 0 && dist2(c, b) < (b.r + 16) ** 2) { blindBull(b, c.from, b.x, b.y); c.done = true; break; }
+    for (const b of S.bulls) if (b.sleep <= 0 && b.blind <= 0 && b.blindSafe <= 0 && dist2(c, b) < (b.r + 16) ** 2) { blindBull(b, c.from, b.x, b.y); c.done = true; break; }
     if (!c.done && k >= 1) { c.done = true; S.clothItems.push({ x: c.ex, y: c.ey, life: T.clothItemLife, angle: c.angle }); }
   }
   S.cloths = S.cloths.filter(c => !c.done);
@@ -1259,6 +1270,7 @@ function drawView(pl, vx, vy, vw, vh, cam) {
   for (const p of S.piles) if (vis(p.x, p.y)) drawPile(p);
   // dust under entities
   for (const p of S.parts) if (vis(p.x, p.y)) { ctx.fillStyle = p.c + (0.45 * p.t / p.max).toFixed(3) + ')'; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1.6 - p.t / p.max), 0, TAU); ctx.fill(); }
+  drawWindups((x, y) => [x, y]);
   // entities sorted by y
   const ents = [];
   for (const p of S.people) if (vis(p.x, p.y)) ents.push(p);
@@ -1333,6 +1345,18 @@ function drawCanopy(t, pl) {
   ctx.globalAlpha = 1;
 }
 
+// The lane a bull is about to charge down, drawn on the ground in both the flat and the 3D view
+function drawWindups(P) {
+  for (const b of S.bulls) {
+    if (!(b.wind > 0) || b.sleep > 0) continue;
+    const k = 1 - b.wind / b.windMax, c = Math.cos(b.angle), s = Math.sin(b.angle), len = 90 + 210 * k, w = 20;
+    const at = (d, o) => P(b.x + c * d - s * o, b.y + s * d + c * o, 1);
+    const q = [at(26, -w), at(len, -w), at(len + 26, 0), at(len, w), at(26, w)];
+    ctx.beginPath(); q.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
+    ctx.fillStyle = 'rgba(255,60,30,' + (0.18 + 0.3 * k).toFixed(3) + ')'; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,235,210,0.85)'; ctx.lineWidth = 2; ctx.stroke();
+  }
+}
 function drawBull(b) {
   const sleeping = b.sleep > 0;
   ctx.save(); ctx.translate(b.x, b.y);
@@ -1347,7 +1371,7 @@ function drawBull(b) {
     for (const [lx, ly, ph] of [[14, -13, 1], [14, 13, -1], [-16, -13, -1], [-16, 13, 1]]) { ctx.beginPath(); ctx.ellipse(lx + s * ph, ly, 5, 4, 0, 0, TAU); ctx.fill(); }
   }
   // body
-  ctx.fillStyle = b.charge > 0 ? shade(hide, 30) : hide;
+  ctx.fillStyle = b.charge > 0 || b.wind > 0 ? shade(hide, 30) : hide;
   ctx.beginPath(); ctx.ellipse(-2, 0, 28, 17, 0, 0, TAU); ctx.fill();
   ctx.fillStyle = patch; ctx.globalAlpha = 0.9;
   ctx.beginPath(); ctx.ellipse(-10, -6, 8, 6, 0.4, 0, TAU); ctx.fill();

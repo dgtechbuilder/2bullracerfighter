@@ -329,16 +329,16 @@
       const gait = Math.sin(b.anim * 3);
       B.legs.forEach((l, i) => { l.visible = !sleeping; l.rotation.z = gait * (i === 0 || i === 3 ? 1 : -1) * Math.min(1, sp / 150) * 0.7; });
       B.body.position.y = sleeping ? -12 : Math.abs(gait) * Math.min(1, sp / 200) * 3;
-      B.body.rotation.z = sleeping ? 0 : b.charge > 0 ? -0.08 : 0;
+      B.body.rotation.z = sleeping ? 0 : b.wind > 0 ? 0.1 : b.charge > 0 ? -0.08 : 0;
       const toss = b.toss > 0 ? Math.sin((1 - b.toss / 0.4) * Math.PI) * 0.75 : 0;
-      B.head.rotation.z = b.lunge > 0 ? -0.55 : toss > 0 ? toss : b.charge > 0 ? -0.45 : sleeping ? -0.25 : Math.sin(t * 1.3 + b.i) * 0.06;
+      B.head.rotation.z = b.lunge > 0 ? -0.55 : toss > 0 ? toss : b.wind > 0 ? -0.6 : b.charge > 0 ? -0.45 : sleeping ? -0.25 : Math.sin(t * 1.3 + b.i) * 0.06;
       B.body.rotation.z = b.lunge > 0 ? -0.12 : B.body.rotation.z;
       B.tail.rotation.x = Math.sin(t * 4 + b.i) * 0.5;
       for (const e of B.eyes) e.scale.y = sleeping ? 0.7 : 4.6;
       for (const p of B.pupils) p.visible = !sleeping;
       B.cloth.visible = b.blind > 0;
       if (b.blind > 0) B.cloth.rotation.x = Math.sin(t * 9 + b.i) * 0.12;
-      B.hideM.emissive.setRGB(b.charge > 0 ? 0.35 : 0, 0, 0);
+      B.hideM.emissive.setRGB(b.charge > 0 ? 0.35 : b.wind > 0 ? 0.2 + 0.25 * (Math.sin(t * 40) > 0) : 0, 0, 0);
       compose(mOut, b.x + 4, 0.6, b.y + 4, 0, -b.angle, 0, 44, 1, 28);
       shadows.setMatrixAt(si++, mOut);
     }
@@ -449,6 +449,7 @@
   function drawViewOverlay(pl, vx, vy, vw, vh, P) {
     ctx.save();
     ctx.beginPath(); ctx.rect(vx, vy, vw, vh); ctx.clip();
+    drawWindups(P);
     // aim helpers
     if (pl && pl.role === 'bull' && pl.ent.chargeCd <= 0 && pl.ent.sleep <= 0) {
       const b = pl.ent, a = P(b.x + Math.cos(b.angle) * 40, b.y + Math.sin(b.angle) * 40, 2), c = P(b.x + Math.cos(b.angle) * 170, b.y + Math.sin(b.angle) * 170, 2);

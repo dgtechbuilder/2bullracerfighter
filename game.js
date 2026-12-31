@@ -49,7 +49,10 @@ const T = {
   // red cloth: thrown over a bull's head it can't see and wanders about confused
   clothStart: 1, clothMax: 3, clothThrowDist: 230, clothFlight: 0.5, clothItemLife: 14, blindNpc: 3, blindPlayer: 2.5, blindGrace: 20, // after shaking one off, a bull can't be blinded again for this long
   clothOverlay: 0.2, // how much the red cloth covers a blinded bull player's screen (0.2 = 80% see-through)
-  score: { hitPerson: 10, hitPlayer: 30, hitAI: 15, hitBull: 15, cornEaten: 18, bullAsleep: 90, blind: 10, survivePerSec: 1 },
+  score: { hitPerson: 10, hitPlayer: 30, hitAI: 15, hitBull: 15, cornEaten: 18, bullAsleep: 90, blind: 10, survivePerSec: 1,
+    smash: { house: 12, farmhouse: 15, hut: 8, stall: 5, tree: 4, fence: 1, rail: 1 } },
+  // how many hard hits each thing takes before a bull flattens it (a charge counts 2, a fast one 3)
+  smashHp: { house: 3, farmhouse: 4, hut: 2, stall: 1, tree: 1, fence: 1, rail: 1 }, smashMinSpeed: 110,
 };
 
 // ---------------------------------------------------------------- closing dust and catch-up help
@@ -194,6 +197,7 @@ const Sound = {
   crunch() { this.tone(900, 0.06, 'square', 0.05, -500); },
   whistle() { this.tone(2200, 0.25, 'sine', 0.08); setTimeout(() => this.tone(2400, 0.4, 'sine', 0.08), 260); },
   pickup() { this.tone(600, 0.08, 'triangle', 0.08, 400); },
+  crash() { this.tone(70, 0.5, 'sawtooth', 0.14, -40); this.tone(320, 0.18, 'square', 0.06, -260); setTimeout(() => this.tone(180, 0.2, 'square', 0.05, -120), 90); },
   snore() { this.tone(70, 0.5, 'triangle', 0.08, 30); },
 };
 
@@ -260,8 +264,9 @@ function slide(e, nx, ny, round) {
 }
 // returns 0 (no hit), 1 (hit a wall/fence/building) or 2 (glanced off something round)
 function resolve(e, isBull) {
-  let hit = false;
-  const list = nearObstacles(e.x, e.y, e.r, _near);
+  let hit = false, smashO = null, smashV = 0;
+  const pvx = e.vx, pvy = e.vy;
+  const list = nearObstacles(e.x, e.y, e.r, _near).slice();
   for (const o of list) {
     if (o.bullOnly && !isBull) continue;
     if (o.type === 'rect') {
@@ -269,7 +274,9 @@ function resolve(e, isBull) {
       let dx = e.x - cx, dy = e.y - cy; const d2 = dx * dx + dy * dy;
       if (d2 < e.r * e.r) {
         hit = 1;
-        if (d2 > 0.0001) { const d = Math.sqrt(d2); e.x = cx + dx / d * e.r; e.y = cy + dy / d * e.r; slide(e, dx / d, dy / d, false); }
+        if (d2 > 0.0001) { const d = Math.sqrt(d2); e.x = cx + dx / d * e.r; e.y = cy + dy / d * e.r;
+          if (isBull && o.hp && e.vx !== undefined) { const v = -(e.vx * dx + e.vy * dy) / d; if (v > smashV) { smashV = v; smashO = o; } }
+          slide(e, dx / d, dy / d, false); }
         else { // centre inside rect: push out along smallest axis
           const l = e.x - o.x, rr = o.x + o.w - e.x, t = e.y - o.y, b = o.y + o.h - e.y, m = Math.min(l, rr, t, b);
           if (m === l) e.x = o.x - e.r; else if (m === rr) e.x = o.x + o.w + e.r; else if (m === t) e.y = o.y - e.r; else e.y = o.y + o.h + e.r;
@@ -277,10 +284,14 @@ function resolve(e, isBull) {
       }
     } else {
       const dx = e.x - o.x, dy = e.y - o.y, d = Math.hypot(dx, dy), m = e.r + o.r;
-      if (d < m) { hit = hit || 2; const nx = d > 0.001 ? dx / d : 1, ny = d > 0.001 ? dy / d : 0; e.x = o.x + nx * m; e.y = o.y + ny * m; slide(e, nx, ny, true); }
+      if (d < m) { hit = hit || 2; const nx = d > 0.001 ? dx / d : 1, ny = d > 0.001 ? dy / d : 0; e.x = o.x + nx * m; e.y = o.y + ny * m;
+        if (isBull && o.hp && e.vx !== undefined) { const v = -(e.vx * nx + e.vy * ny); if (v > smashV) { smashV = v; smashO = o; } }
+        slide(e, nx, ny, true); }
     }
   }
   e.x = clamp(e.x, e.r, WW - e.r); e.y = clamp(e.y, e.r, WH - e.r);
+  // a bull that slams into a hut, house, stall, fence or tree damages it; if it breaks, the bull ploughs on through
+  if (smashO && typeof smashObstacle === 'function' && smashObstacle(e, smashO, smashV)) { e.vx = pvx * 0.8; e.vy = pvy * 0.8; return 0; }
   return hit;
 }
 function slowAt(x, y, isBull) {
@@ -559,11 +570,12 @@ const S = {
 
 function startMatch() {
   genWorld();
+  for (const o of obstacles) { const hp = T.smashHp[o.kind]; if (hp) o.hp = o.maxHp = hp; }
   if (R3) renderBackground(0.75, false); else renderBackground();
   S.t = 0; S.phaseIdx = 0; S.phase = T.matchPhases[0][0]; S.phaseT = T.matchPhases[0][1];
   S.bulls = []; S.people = []; S.corns = []; S.piles = []; S.parts = []; S.floaters = []; S.feed = []; S.fx = []; S.sparks = []; S.cloths = []; S.clothItems = []; S.hitStop = 0; S.banner = null; S.shake = 0;
   S.help = { team: 'bulls', k: 0, told: false }; ZONE.r = Infinity; ZONE.step = -1; Feel.kx = Feel.ky = 0;
-  S.score = { bulls: 0, crowd: 0 }; S.stats = { peopleHit: 0, bullClashes: 0, bullsSlept: 0, cornThrown: 0, bullsBlinded: 0 };
+  S.score = { bulls: 0, crowd: 0 }; S.stats = { peopleHit: 0, bullClashes: 0, bullsSlept: 0, cornThrown: 0, bullsBlinded: 0, smashed: 0 };
   for (let i = 0; i < 5; i++) S.bulls.push(new Bull(FIELD.x + 250 + (i % 3) * 400 + rand(-40, 40), FIELD.y + 250 + Math.floor(i / 3) * 350 + rand(-40, 40), i));
   // crowd: watchers, farmers, townsfolk, villagers
   const spots = watchSpots.slice().sort(() => Math.random() - 0.5);
@@ -719,7 +731,7 @@ function moveEntity(e, desiredAngle, speed, accel, dt, isBull) {
 function updateBull(b, dt) {
   b.chargeCd = Math.max(0, b.chargeCd - dt * (b.charge > 0 ? 1 : 1 + 0.7 * helpFor('bulls')));
   if (b.stun > 0 || b.sleep > 0) b.wind = 0;
-  b.lungeCd = Math.max(0, b.lungeCd - dt); b.toss = Math.max(0, b.toss - dt);
+  b.lungeCd = Math.max(0, b.lungeCd - dt); b.toss = Math.max(0, b.toss - dt); b.smashCd = Math.max(0, (b.smashCd || 0) - dt);
   b.stun = Math.max(0, b.stun - dt);
   for (const [k, v] of b.hitBy) { if (v - dt <= 0) b.hitBy.delete(k); else b.hitBy.set(k, v - dt); }
   if (b.drowsy > 0) { b.drowsyDecay += dt; if (b.drowsyDecay > 18) { b.drowsy--; b.drowsyDecay = 0; } }
@@ -844,6 +856,8 @@ function bullAI(b, dt) {
         if (d < bd) { bd = d; best = p; }
       }
       ai.target = best;
+      // nobody close: go and wreck something instead (huts, houses, stalls, trees)
+      if ((!best || bd > 300 * 300) && Math.random() < 0.6) { const o = nearestBreakable(b, 420); if (o) ai.target = { x: obsX(o), y: obsY(o), obs: o }; }
       if (!best && (!ai.wander || dist2(b, ai.wander) < 80 * 80)) {
         // head for a random crowd member far away
         const p = pick(S.people); ai.wander = { x: p.x, y: p.y };
@@ -855,7 +869,14 @@ function bullAI(b, dt) {
     const [tx, ty] = viaGate(b, FIELD.x + FIELD.w / 2, FIELD.y + FIELD.h / 2);
     return [steer(b, tx - b.x, ty - b.y, true, 45), T.bullReturn];
   }
-  const t = ai.target;
+  let t = ai.target;
+  if (t && t.obs && t.obs.dead) t = ai.target = null;
+  if (t && t.obs) { // lining up a building or tree to smash
+    const dx = t.x - b.x, dy = t.y - b.y, d = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
+    if (b.chargeCd <= 0 && d < 280 && Math.abs(angDiff(b.angle, a)) < 0.3) { startCharge(b); return [a, T.bullCharge]; }
+    if (d < 140) { ai.t = Math.min(ai.t, 0.2); return [steer(b, -dx, -dy, true, 40), T.bullWalk]; } // back off for a run-up
+    return [steer(b, dx, dy, true, 45), T.bullWalk];
+  }
   if (t) {
     const dx = t.x - b.x, dy = t.y - b.y, d = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
     if (b.chargeCd <= 0 && d < (t instanceof Bull ? 300 : 240) && Math.abs(angDiff(b.angle, a)) < 0.35 &&
@@ -1039,6 +1060,89 @@ function bullCollisions() {
       else if (b.human && Math.random() < 0.3) feed(b.name + ': ' + pick(['Chaos!', 'Out of the way!', 'Yeehaa!', 'Stampede!']), b.human.color);
     }
   }
+}
+
+// ---------------------------------------------------------------- smashing the town
+const BREAKABLE = { house: 1, farmhouse: 1, hut: 1, stall: 1, tree: 1 };
+const obsX = o => o.type === 'rect' ? o.x + o.w / 2 : o.x, obsY = o => o.type === 'rect' ? o.y + o.h / 2 : o.y;
+function nearestBreakable(b, range) {
+  let best = null, bd = range * range;
+  for (const o of nearObstacles(b.x, b.y, range, [])) {
+    if (!o.hp || !BREAKABLE[o.kind] || o.dead) continue;
+    const d = (obsX(o) - b.x) ** 2 + (obsY(o) - b.y) ** 2;
+    if (d < bd) { bd = d; best = o; }
+  }
+  return best;
+}
+function smashObstacle(b, o, v) {
+  if (!(b instanceof Bull) || o.dead || v < T.smashMinSpeed || b.smashCd > 0) return false;
+  b.smashCd = 0.3;
+  const power = (b.charge > 0 || b.lunge > 0 ? 2 : 1) + (v > T.bullCharge * 0.8 ? 1 : 0);
+  o.hp -= power;
+  const x = b.x + Math.cos(b.angle) * b.r, y = b.y + Math.sin(b.angle) * b.r;
+  if (o.hp > 0) { // cracked, still standing
+    debris(o, x, y, 10); dust(x, y, 8);
+    S.fx.push({ type: 'pop', x, y: y - 10, t: 0, max: 0.7, text: 'CRACK!', color: '#ffe0b0', rot: rand(-0.3, 0.3), big: false });
+    S.shake = Math.max(S.shake, 0.2); Sound.thud();
+    return false;
+  }
+  destroyObstacle(o, b);
+  return true;
+}
+function debrisColors(o) {
+  if (o.kind === 'tree') return ['#4e7d2c', '#5d8f33', '#6b4a2b', '#7aa83c'];
+  if (o.kind === 'hut') return ['#c9a35c', '#b37c4e', '#e0c27a', '#8a6a48'];
+  if (o.kind === 'fence' || o.kind === 'rail') return o.kind === 'rail' ? ['#b8382c', '#f2ecdc'] : ['#6e4a2a', '#8c6239'];
+  return [o.roof || '#b8432f', '#efe3c4', '#d7b98e', '#8a6a48', '#e0a06e'];
+}
+function debris(o, x, y, n) {
+  const cols = debrisColors(o);
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, TAU), sp = rand(80, 300);
+    S.sparks.push({ x, y, z: rand(8, 40), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, vz: rand(120, 380), t: rand(0.6, 1.2), max: 1.2, c: pick(cols) });
+  }
+}
+function destroyObstacle(o, b) {
+  o.dead = true; o.hp = 0;
+  const i = obstacles.indexOf(o); if (i >= 0) obstacles.splice(i, 1);
+  if (grid) for (const cell of grid) { const k = cell.indexOf(o); if (k >= 0) cell.splice(k, 1); }
+  const cx = obsX(o), cy = obsY(o), ang = Math.atan2(cy - b.y, cx - b.x);
+  const tree = o.kind === 'tree' ? trees.find(t => t.o === o) : null;
+  if (tree) { tree.dead = true; tree.fallA = ang; }
+  const big = o.kind === 'house' || o.kind === 'farmhouse' || o.kind === 'hut';
+  debris(o, cx, cy, big ? 40 : o.kind === 'tree' ? 22 : 10);
+  dust(cx, cy, big ? 34 : 12, 'rgba(190,160,110,', big ? 2.6 : 1.4);
+  S.fx.push({ type: 'ring', x: cx, y: cy, t: 0, max: 0.6, r0: 10, r1: big ? 150 : 70, color: '#f3d9a8' });
+  if (o.kind !== 'fence' && o.kind !== 'rail')
+    S.fx.push({ type: 'pop', x: cx, y: cy - 20, t: 0, max: 1.1, text: tree ? 'TIMBER!' : pick(['CRASH!', 'KABOOM!', 'SMASH!', 'KER-RUNCH!']), color: tree ? '#b6f06a' : '#ffb02e', rot: rand(-0.3, 0.3), big });
+  S.shake = Math.max(S.shake, big ? 0.55 : 0.25); S.hitStop = Math.max(S.hitStop || 0, big ? 0.07 : 0.03);
+  if (big || o.kind === 'stall') Sound.crash(); else Sound.thud();
+  const n = T.score.smash[o.kind] || 0;
+  if (n) { addScore('bulls', n, cx, cy - 30); AIP.credit(b, n, 'smash', o); }
+  S.stats.smashed++;
+  if (big) feed(b.name + ' smashed ' + (o.kind === 'hut' ? 'a hut' : o.kind === 'farmhouse' ? 'a farmhouse' : 'a house') + '!', '#ffb02e');
+  // people next to it jump back
+  for (const p of S.people) { const dx = p.x - cx, dy = p.y - cy, d = Math.hypot(dx, dy); if (d < 110 && d > 0.1) { p.vx += dx / d * 220; p.vy += dy / d * 220; } }
+  paintRubble(o, ang);
+  if (R3 && R3.smash) R3.smash(o, ang, tree);
+}
+// rubble and fallen trees are painted into the ground image (2D) and the minimap
+function paintRubble(o, ang) {
+  const draw = (g, chunks) => {
+    const cols = debrisColors(o);
+    if (o.kind === 'tree') {
+      const ex = o.x + Math.cos(ang) * 60, ey = o.y + Math.sin(ang) * 60;
+      g.strokeStyle = '#6b4a2b'; g.lineWidth = 8; g.lineCap = 'round'; g.beginPath(); g.moveTo(o.x, o.y); g.lineTo(ex, ey); g.stroke();
+      g.fillStyle = '#4e7d2c'; g.beginPath(); g.ellipse(ex, ey, 30, 20, ang, 0, TAU); g.fill();
+      return;
+    }
+    const x0 = o.type === 'rect' ? o.x : o.x - o.r, y0 = o.type === 'rect' ? o.y : o.y - o.r;
+    const w = o.type === 'rect' ? o.w : o.r * 2, h = o.type === 'rect' ? o.h : o.r * 2;
+    g.fillStyle = '#a08260'; g.beginPath(); g.ellipse(x0 + w / 2, y0 + h / 2, w / 2 + 8, h / 2 + 6, 0, 0, TAU); g.fill();
+    for (let i = 0; i < chunks; i++) { g.fillStyle = pick(cols); const s = rand(4, 11); g.fillRect(x0 + rand(0, w) - s / 2, y0 + rand(0, h) - s / 2, s, s * rand(0.5, 1)); }
+  };
+  if (bg && !R3) { const g = bg.getContext('2d'); g.save(); g.scale(bg.width / WW, bg.height / WH); draw(g, 30); g.restore(); }
+  if (mini) { const m = mini.getContext('2d'); m.save(); m.scale(MINI_W / WW, MINI_H / WH); draw(m, 6); m.restore(); }
 }
 
 // ---------------------------------------------------------------- hit effects
@@ -1282,7 +1386,7 @@ function drawView(pl, vx, vy, vw, vh, cam) {
   for (const it of S.clothItems) if (vis(it.x, it.y)) { ctx.save(); ctx.translate(it.x, it.y); ctx.rotate(it.angle); ctx.globalAlpha = Math.min(1, it.life); ctx.fillStyle = '#d62828'; ctx.fillRect(-10, -8, 20, 16); ctx.restore(); }
   for (const b of S.bulls) if (b.blind > 0 && vis(b.x, b.y)) { ctx.fillStyle = '#d62828'; ctx.beginPath(); ctx.ellipse(b.x + Math.cos(b.angle) * 28, b.y + Math.sin(b.angle) * 28, 16, 14, b.angle, 0, TAU); ctx.fill(); }
   // tree canopies on top (you can hide under them)
-  for (const t of trees) if (vis(t.x, t.y, t.r)) drawCanopy(t, pl);
+  for (const t of trees) if (!t.dead && vis(t.x, t.y, t.r)) drawCanopy(t, pl);
   // charge aim line for a human bull
   if (pl && pl.role === 'bull' && pl.ent.chargeCd <= 0 && pl.ent.sleep <= 0) {
     const b = pl.ent; ctx.strokeStyle = 'rgba(255,80,50,0.35)'; ctx.lineWidth = 4; ctx.setLineDash([10, 10]);

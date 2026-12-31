@@ -47,9 +47,9 @@ const T = {
   dodgeTime: 0.24, dodgeSpeed: 560, dodgeCd: 0.65, doubleTap: 0.3,
   drowsyToSleep: 3, sleepNpc: 11, sleepPlayer: 7,
   // red cloth: thrown over a bull's head it can't see and wanders about confused
-  clothStart: 1, clothMax: 3, clothThrowDist: 230, clothFlight: 0.5, clothItemLife: 14, blindNpc: 3, blindPlayer: 2.5, blindGrace: 10, // after shaking one off, a bull can't be blinded again for this long
+  clothStart: 1, clothMax: 3, clothThrowDist: 230, clothFlight: 0.5, clothItemLife: 14, blindNpc: 3, blindPlayer: 2.5, blindGrace: 20, // after shaking one off, a bull can't be blinded again for this long
   clothOverlay: 0.2, // how much the red cloth covers a blinded bull player's screen (0.2 = 80% see-through)
-  score: { hitPerson: 10, hitPlayer: 30, hitAI: 15, hitBull: 15, cornEaten: 18, bullAsleep: 130, blind: 20, survivePerSec: 1 },
+  score: { hitPerson: 10, hitPlayer: 30, hitAI: 15, hitBull: 15, cornEaten: 18, bullAsleep: 90, blind: 10, survivePerSec: 1 },
 };
 
 // ---------------------------------------------------------------- closing dust and catch-up help

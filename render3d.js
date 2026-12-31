@@ -38,7 +38,7 @@
 
   // ---------------------------------------------------------------- static geometry merge
   // Everything that never moves is baked into one vertex-coloured mesh: one draw call.
-  let parts = [];
+  let parts = [], vcount = 0;
   const _m = new M4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new V3(), _s = new V3(), _c = new THREE.Color();
   function place(geo, x, y, z, color, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
     const g = geo.index ? geo.toNonIndexed() : geo.clone();
@@ -48,7 +48,7 @@
     const n = g.attributes.position.count, col = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { col[i * 3] = _c.r; col[i * 3 + 1] = _c.g; col[i * 3 + 2] = _c.b; }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    parts.push(g);
+    parts.push(g); vcount += n;
   }
   function mergeParts() {
     let n = 0; for (const g of parts) n += g.attributes.position.count;
@@ -62,7 +62,7 @@
     out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     out.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    parts = [];
+    parts = []; vcount = 0;
     return out;
   }
   const G = {
@@ -84,7 +84,30 @@
   const boxAt = (x, y, z, w, h, d, color, ry = 0) => place(G.box, x, y + h / 2, z, color, 0, ry, 0, w, h, d);
 
   // ---------------------------------------------------------------- world build
-  let worldGroup = null;
+  let worldGroup = null, staticGeo = null, origPos = null, origCol = null, lastT = 0;
+  const collapsing = [];
+  // a smashed building or tree: its part of the static mesh slumps and topples over in the push direction
+  function smash(o, ang, tree) {
+    if (o._v1 > o._v0) collapsing.push({ o, ang, t: 0, tree: !!tree, seed: Math.random() * 10 });
+    if (tree) { const c = canopies.find(c => c.t === tree); if (c) c.fall = { t: 0, ang, x: c.m.position.x, z: c.m.position.z, ry: c.m.rotation.y }; }
+  }
+  function syncCollapse(dt) {
+    if (!collapsing.length || !staticGeo) return;
+    const pos = staticGeo.attributes.position.array, col = staticGeo.attributes.color.array;
+    for (const c of collapsing) {
+      c.t += dt;
+      const k = Math.min(1, c.t / (c.tree ? 0.7 : 0.45)), e = k * k, ca = Math.cos(c.ang), sa = Math.sin(c.ang);
+      const squash = c.tree ? 0.88 : 0.9, lean = c.tree ? 0.95 : 0.25, shake = k < 1 ? Math.sin(c.t * 60 + c.seed) * 2 * (1 - k) : 0;
+      for (let i = c.o._v0 * 3; i < c.o._v1 * 3; i += 3) {
+        const y0 = origPos[i + 1];
+        const h = Math.sin(i * 12.9898 + c.seed) * 43758.5453, jit = (h - Math.floor(h) - 0.5) * (y0 > 1 ? 1 : 0) * (c.tree ? 0 : 1); // crumple: rubble is uneven
+        pos[i] = origPos[i] + y0 * e * lean * ca + shake + jit * 8 * e; pos[i + 1] = Math.max(0.3, y0 * (1 - e * squash) + jit * 9 * e); pos[i + 2] = origPos[i + 2] + y0 * e * lean * sa - jit * 6 * e;
+        for (let j = 0; j < 3; j++) col[i + j] = origCol[i + j] + (0.42 - origCol[i + j]) * e * 0.35;
+      }
+    }
+    for (let i = collapsing.length - 1; i >= 0; i--) if (collapsing[i].t > 1) collapsing.splice(i, 1);
+    staticGeo.attributes.position.needsUpdate = true; staticGeo.attributes.color.needsUpdate = true;
+  }
   const canopies = [];
   let crops = null;
 
@@ -103,11 +126,12 @@
     outer.rotation.x = -Math.PI / 2; outer.position.set(WW / 2, -1, WH / 2);
     worldGroup.add(outer);
 
-    for (const o of obstacles) buildObstacle(o);
+    parts = []; vcount = 0; collapsing.length = 0;
+    for (const o of obstacles) { o._v0 = vcount; buildObstacle(o); o._v1 = vcount; }
     // trees: trunk into the static mesh, canopy as its own mesh so it can fade when a player is behind it
     for (const t of trees) {
       const lean = (Math.random() - 0.5) * 0.25;
-      place(G.cyl6, t.x, 26, t.y, '#6b4a2b', lean, 0, lean, 4.5, 52, 4.5);
+      t.o._v0 = vcount; place(G.cyl6, t.x, 26, t.y, '#6b4a2b', lean, 0, lean, 4.5, 52, 4.5); t.o._v1 = vcount;
       const m = new THREE.Mesh(G.sphere, new THREE.MeshStandardMaterial({ color: t.shade > 0.5 ? 0x4e7d2c : 0x5d8f33, roughness: 0.9, transparent: true, opacity: 1 }));
       m.scale.set(t.r, t.r * 0.3, t.r * 0.82); m.position.set(t.x, 58, t.y); m.rotation.y = Math.random() * 3;
       const top = new THREE.Mesh(G.sphere, m.material);
@@ -135,7 +159,10 @@
     });
     worldGroup.add(crops);
 
-    const staticMesh = new THREE.Mesh(mergeParts(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
+    staticGeo = mergeParts();
+    origPos = staticGeo.attributes.position.array.slice(); origCol = staticGeo.attributes.color.array.slice();
+    staticGeo.attributes.position.setUsage(THREE.DynamicDrawUsage); staticGeo.attributes.color.setUsage(THREE.DynamicDrawUsage);
+    const staticMesh = new THREE.Mesh(staticGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
     worldGroup.add(staticMesh);
 
     buildCharacters();
@@ -384,8 +411,17 @@
     }
   }
 
-  function syncCanopies() {
+  function syncCanopies(dt) {
     for (const c of canopies) {
+      if (c.fall) { // falling tree: the canopy swings down to the ground, rests, then fades away
+        const f = c.fall; f.t += dt;
+        const k = Math.min(1, f.t / 0.7), e = k * k, ca = Math.cos(f.ang), sa = Math.sin(f.ang);
+        c.m.position.set(f.x + ca * 52 * e, 58 - 46 * e, f.z + sa * 52 * e);
+        c.m.rotation.set(sa * 1.3 * e, f.ry, -ca * 1.3 * e);
+        const op = f.t < 3 ? 1 : Math.max(0, 1 - (f.t - 3) / 1.5);
+        c.m.material.opacity = op; c.m.material.depthWrite = op > 0.95; c.m.visible = op > 0;
+        continue;
+      }
       let fade = false;
       for (const pl of S.players) {
         const dx = c.t.x - pl.ent.x, dz = c.t.y - pl.ent.y;
@@ -417,7 +453,8 @@
     const t = S.t;
     let si = syncPeople(t); si = syncBulls(t, si);
     shadows.count = si; shadows.instanceMatrix.needsUpdate = true;
-    syncFx(t); syncCanopies();
+    const dt = Math.min(0.1, Math.max(0, t - lastT)); lastT = t;
+    syncFx(t); syncCanopies(dt); syncCollapse(dt);
     S.players.forEach((pl, i) => { const r = rings[i]; if (r) { r.position.set(pl.ent.x, 0.9, pl.ent.y); r.visible = !(pl.role === 'runner' && pl.ent.downed > 0); } });
 
     renderer.setScissorTest(true);
@@ -511,5 +548,5 @@
     drawClothOverlay(pl, vx, vy, vw, vh);
   }
 
-  R3 = { build, render, hide, renderer, scene };
+  R3 = { build, render, hide, renderer, scene, smash };
 })();

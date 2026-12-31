@@ -206,7 +206,7 @@ const AIP = (() => {
       for (const o of S.bulls) {
         if (o === e || !awake(o) || !inRect(o.x, o.y, FIELD, 80)) continue;
         const d = len(o.x - e.x, o.y - e.y);
-        const open = o.stun > 0 || (o.chargeCd > 0.4 && o.charge <= 0); // it just spent its charge
+        const open = o.stun > 0 || (o.chargeCd > 0.4 && o.charge <= 0 && !(o.wind > 0)); // it just spent its charge
         const s = (open ? 220 : 0) + (b.grudge === o ? 160 : 0) - d * 0.5 + rand(-60, 60);
         if (s > bs) { bs = s; best = o; }
       }
@@ -338,7 +338,7 @@ const AIP = (() => {
           const e = b.ent; b.clothCd = (b.clothCd || 0) - dt;
           if (e.cloths > 0 && e.downed <= 0 && b.clothCd <= 0) {
             for (const bl of S.bulls) {
-              if (bl.blind > 0 || bl.sleep > 0) continue;
+              if (bl.blind > 0 || bl.blindSafe > 0 || bl.sleep > 0) continue;
               const d = Math.hypot(bl.x - e.x, bl.y - e.y);
               if (d < 210 && d > 60 && (bl.charge > 0 || bl.lunge > 0 || d < 120)) {
                 b.clothCd = rand(1.5, 3);
